@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: ai-secretary
+Version: 0.1.0
+Summary: AI Research Assistant for Obsidian - ArXiv search, paper summarization, idea analysis
+Requires-Python: >=3.10
+Requires-Dist: click>=8.1
+Requires-Dist: pydantic>=2.0
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: arxiv>=2.1
+Requires-Dist: google-genai>=1.0
+Requires-Dist: openai>=1.0
+Requires-Dist: rich>=13.0
+Requires-Dist: bibtexparser>=1.4
+Requires-Dist: scholarly>=1.7
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.21; extra == "dev"
