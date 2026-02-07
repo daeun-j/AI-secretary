@@ -162,6 +162,5 @@ Study/
 
 - Google Scholar (`scholarly`) can be rate-limited; fails gracefully
 - Scheduling (launchd plist) not yet implemented
-- No interactive chat mode yet
 - No Zotero auto-add integration yet
 - Cross-project analysis in `analyze` is project-by-project (no cross-project connections yet)

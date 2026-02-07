@@ -179,10 +179,28 @@
       "status": "failed",
       "completed_at": "2026-02-07T19:00:43.518Z",
       "duration_ms": 47142
+    },
+    {
+      "agent_id": "ae6e18e",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-02-07T19:21:24.590Z",
+      "parent_mode": "none",
+      "status": "failed",
+      "completed_at": "2026-02-07T19:23:29.803Z",
+      "duration_ms": 125213
+    },
+    {
+      "agent_id": "abc54f1",
+      "agent_type": "oh-my-claudecode:writer",
+      "started_at": "2026-02-07T19:21:49.993Z",
+      "parent_mode": "none",
+      "status": "failed",
+      "completed_at": "2026-02-07T19:22:28.864Z",
+      "duration_ms": 38871
     }
   ],
-  "total_spawned": 20,
+  "total_spawned": 22,
   "total_completed": 0,
-  "total_failed": 20,
-  "last_updated": "2026-02-07T19:00:43.519Z"
+  "total_failed": 22,
+  "last_updated": "2026-02-07T19:23:29.804Z"
 }
