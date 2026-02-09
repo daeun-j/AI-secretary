@@ -197,37 +197,20 @@ def _build_existing_work(project: Project) -> str:
 
 def _build_reference_context(
     reference_md_content: str,
-    linked_papers: dict[str, str] | None = None,
     max_chars: int = 4000,
 ) -> str:
-    """Build rich reference context from Reference.md + resolved linked papers.
+    """Build reference context from Reference.md.
 
     Args:
         reference_md_content: Raw content of the project's Reference.md file.
             Contains [[wikilinks]] organized by category with inline notes.
-        linked_papers: Dict of {paper_name: summary_content} for resolved wikilinks.
     """
     if not reference_md_content:
         return "(no Reference.md found)"
 
     parts = []
-
-    # Include the Reference.md structure (categories + notes about each paper)
-    # This is valuable because the user organized papers by topic with annotations
     parts.append("### Reference.md (researcher's paper organization)\n")
-    parts.append(reference_md_content[:2500])
-
-    # Add resolved linked paper summaries
-    if linked_papers:
-        parts.append("\n\n### Resolved Paper Details\n")
-        used = sum(len(p) for p in parts)
-        for name, content in linked_papers.items():
-            if used >= max_chars:
-                break
-            snippet = content[:300]
-            entry = f"- **{name}**: {snippet}\n"
-            parts.append(entry)
-            used += len(entry)
+    parts.append(reference_md_content[:max_chars])
 
     return "\n".join(parts)
 
@@ -241,11 +224,10 @@ def analyze_idea(
     router: LLMRouter,
     annotations: list[Annotation] | None = None,
     deep: bool = False,
-    recent_papers: list[PaperResult] | None = None,
+    digest_text: str = "",
     ai_context: str = "",
     analysis_folder: str = "AI_Analysis",
     reference_md_content: str = "",
-    linked_papers: dict[str, str] | None = None,
     on_step: callable = None,
 ) -> IdeaAnalysis:
     """Analyze a project's research ideas using a multi-step LLM pipeline.
@@ -255,23 +237,20 @@ def analyze_idea(
         router: LLM router for generation.
         annotations: Related annotations from vault.
         deep: If True, uses extended prompts with more mathematical rigor.
-        recent_papers: Recently found papers from ArXiv/Scholar search.
+        digest_text: Content from recent ArXiv Digest files with paper summaries.
         ai_context: Persistent AI context string for the project.
         analysis_folder: Name of the analysis output folder.
         reference_md_content: Raw content of <project>/Reference.md.
-        linked_papers: Dict of {paper_name: content} resolved from [[wikilinks]].
         on_step: Optional callback(step_name, step_number, total_steps)
                  for progress reporting.
     """
     ann_text = _build_annotations(annotations or project.annotations)
-    recent_text = _build_recent_papers(recent_papers)
+    recent_text = digest_text or "(no recent digests — run 'papers search' first)"
     previous_text = _read_previous_analysis(project.path, analysis_folder)
     ideas_content = _sort_and_budget_content(project.raw_content, total_budget=4000)
     detailed_notes = _build_detailed_notes(project.raw_content, deep=deep)
     existing_work = _build_existing_work(project)
-    reference_context = _build_reference_context(
-        reference_md_content, linked_papers,
-    )
+    reference_context = _build_reference_context(reference_md_content)
 
     total_steps = 5
     def _report(step_name: str, step_num: int):
@@ -395,13 +374,10 @@ def analyze_idea(
             f"Changes in direction and new findings are reflected below.\n"
         )
 
-    if recent_papers:
-        n_papers = len(recent_papers)
-        top_paper = max(recent_papers, key=lambda p: p.relevance_score)
+    if digest_text and "no recent digests" not in digest_text:
         sections.append(
             f"\n> [!note] Recent Landscape\n"
-            f"> {n_papers} recent papers were considered. "
-            f"Most relevant: **{top_paper.title}** ({top_paper.relevance_score:.0f}/10)\n"
+            f"> Recent ArXiv digests were incorporated into this analysis.\n"
         )
 
     sections.append(f"\n{formulation}\n")

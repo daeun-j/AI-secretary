@@ -12,29 +12,13 @@ Paper Title: {title}
 Authors: {authors}
 Abstract: {abstract}
 
-Provide a structured summary in this EXACT format (keep each section concise):
+{abstract_note}Provide EXACTLY 3 bullet points:
 
-# Abstract
-[Rewrite the abstract concisely in 2-3 sentences, highlighting the core problem and proposed solution]
+- **What**: What is the core contribution or finding? (1 sentence)
+- **How**: What is the key method or approach? Name specific architectures, techniques, or algorithms. (1 sentence)
+- **Relevance**: How does this relate to the researcher's project and what can they use? (1 sentence)
 
-# Key Contributions
-- [Contribution 1]
-- [Contribution 2]
-- [Contribution 3]
-
-# Method
-[Technical summary of the approach in 3-5 sentences. Mention specific architectures, loss functions, training details.]
-
-# Connection to Your Project
-[2-3 sentences explaining how this paper relates to the researcher's current work and what they could use or build upon]
-
-# Connections
-[List 2-3 connections to other known methods, frameworks, or research directions that this paper shares with the broader field]
-
-# Insight
-[1-2 sentences of actionable insight: what the researcher should take away or try based on this paper]
-
-Keep the total response under 400 words. Be technical and precise.
+IMPORTANT: Reply with ONLY the 3 bullet points above. Be technical and specific. No headings, no extra text.
 """
 
 CONNECTION_FINDER_PROMPT = """\
@@ -317,18 +301,99 @@ IDEA_ANALYSIS_DEEP_PROMPT = ANALYSIS_STEP2_DEEP_PROMPT
 
 CONTEXT_SUMMARY_PROMPT = """\
 Summarize this research project's current state for future AI context.
+The Idea.md and Progression.md files are provided in full — pay special attention to them.
 
 PROJECT: {project_name}
 
 PROJECT FILES:
 {file_contents}
 
-Create a concise summary covering:
+Create a thorough summary covering:
 1. **Research Goal**: What is this project trying to achieve?
 2. **Key Methods**: What approaches are being explored?
-3. **Current Status**: Where is the project right now?
+3. **Current Status**: Where is the project right now? What has been tried?
 4. **Open Questions**: What needs to be resolved?
 5. **Related Work**: Key papers and how they relate
+6. **Progression**: How has the project evolved over time? Key milestones and pivots.
 
-Keep the summary under 500 words. Be specific and technical.
+Be specific and technical. Use proper notation where appropriate.
+Aim for around 1500 words — be thorough but concise.
+"""
+
+REFERENCE_ORGANIZER_PROMPT = """\
+You are organizing a literature review for a PhD researcher's Obsidian vault.
+
+PROJECT: {project_name}
+
+PROJECT CONTEXT (keywords and ideas):
+{project_context}
+
+EXISTING REFERENCE.MD (researcher's current paper organization — preserve this structure):
+{existing_reference}
+
+NEW PAPERS TO INTEGRATE (with their Reference page wikilinks):
+{paper_list}
+
+Generate an organized Reference.md that categorizes ALL papers (existing + new) into a hierarchical structure.
+
+RULES:
+1. Use hierarchical headings: `# Category`, `## Subcategory`, `### Sub-subcategory`
+2. Each paper entry: `- [[wikilink|Title]]` on its own line, followed by indented notes (use the exact wikilink provided in the paper list)
+3. Use Obsidian highlight colors for conditioning/key properties:
+   - <mark style="background: #BBFABBA6;">Text conditioned</mark> (green)
+   - <mark style="background: #ADCCFFA6;">Music/Audio conditioned</mark> (blue)
+   - <mark style="background: #FFF3A3A6;">Scene/Spatial conditioned</mark> (yellow)
+   - <mark style="background: #D2B3FFA6;">Reinforcement Learning / special technique</mark> (purple)
+4. Each paper should have 1-3 bullet points describing: method type, key contribution, conditioning
+5. A paper can appear in multiple categories if relevant
+6. PRESERVE all existing entries from the current Reference.md — do not remove anything
+7. Mark new additions with a comment like `<!-- AI-added -->` at the end of the line
+8. Categories should reflect the research domain (e.g., "Diffusion-based", "Autoregressive", "Latent Space", etc.)
+9. Include a `# Others` section for papers that don't fit neatly
+
+OUTPUT: The complete Reference.md content (no frontmatter, just the organized paper list).
+"""
+
+KEYWORD_UPDATE_PROMPT = """\
+You are refining search keywords for a research project based on its current state.
+
+PROJECT: {project_name}
+
+CURRENT KEYWORDS IN CONFIG:
+main_keywords: {current_main}
+extra_keywords: {current_extra}
+
+PROJECT FILES (ideas, notes — what the researcher is currently working on):
+{project_content}
+
+AI CONTEXT (persistent project summary):
+{ai_context}
+
+RECENT PAPERS FOUND (titles of papers the system found relevant):
+{recent_papers}
+
+PREVIOUS ANALYSIS KEY TOPICS:
+{analysis_topics}
+
+Refine the search keywords based on how the project has evolved:
+
+1. **main_keywords** (3-8 terms): Core search terms that define the project scope.
+   Each generates an independent ArXiv query. Be specific (2-4 words each).
+   - Keep terms that still match the project direction
+   - Add new terms reflecting evolved focus areas
+   - Remove terms that are too broad or no longer relevant
+
+2. **extra_keywords** (5-15 terms): Broadening terms combined with OR.
+   These catch related work outside the main scope.
+   - Add method names, architecture names, dataset names from recent papers
+   - Add emerging sub-topics from analysis
+   - Include alternative phrasings and abbreviations
+
+Output ONLY valid YAML (no markdown fences, no explanation):
+main_keywords:
+  - "term one"
+  - "term two"
+extra_keywords:
+  - "term one"
+  - "term two"
 """

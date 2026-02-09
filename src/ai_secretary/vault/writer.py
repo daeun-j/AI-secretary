@@ -131,43 +131,45 @@ def write_arxiv_digest(
     lines = [_frontmatter(meta)]
     lines.append(f"# ArXiv Digest - {date_str}\n\n")
 
-    # Show search keywords used
-    if search_keywords:
-        lines.append("## Search Keywords\n\n")
-        lines.append(", ".join(f"`{k}`" for k in search_keywords) + "\n\n")
+    # Build title → wikilink lookup for connections
+    paper_wikilinks: dict[str, str] = {}
+    for p in papers:
+        paper_wikilinks[p.title.lower()] = f"[[{p.filename_stem}|{p.title}]]"
 
     if highly_relevant:
         lines.append("## Highly Relevant Papers\n\n")
         for p in sorted(highly_relevant, key=lambda x: -x.relevance_score):
             lines.append(f"### [[{p.filename_stem}|{p.title}]]\n")
-            lines.append(f"- **Authors**: {', '.join(p.authors[:5])}\n")
-            if p.source == "scholar":
-                link = p.arxiv_id if p.arxiv_id.startswith("http") else ""
-                if link:
-                    lines.append(f"- **Source**: [Google Scholar]({link})\n")
-                else:
-                    lines.append(f"- **Source**: Google Scholar\n")
-            else:
-                lines.append(f"- **ArXiv**: [{p.arxiv_id}](https://arxiv.org/abs/{p.arxiv_id})\n")
             lines.append(f"- **Relevance**: {p.relevance_score:.0f}/10\n")
             if p.summary:
-                brief = _extract_brief_summary(p.summary)
-                lines.append(f"- **Summary**: {brief}\n")
+                lines.append(f"- **Summary**:\n")
+                bullet_points = _extract_bullet_summary(p.summary)
+                for bp in bullet_points:
+                    lines.append(f"  - {bp}\n")
             lines.append("\n")
 
     if connections:
         lines.append("## Connections\n\n")
         for c in connections:
-            lines.append(f"- **{c.source}** + **{c.target}**: {c.description}")
+            # Use [[wikilinks]] for paper references when possible
+            source_ref = paper_wikilinks.get(c.source.lower(), f"**{c.source}**")
+            target_ref = paper_wikilinks.get(c.target.lower(), f"**{c.target}**")
+            lines.append(f"- {source_ref} + {target_ref}\n")
+            lines.append(f"  - {c.description}\n")
             if c.confidence:
-                lines.append(f" (confidence: {c.confidence:.0%})")
-            lines.append("\n")
+                lines.append(f"  - Confidence: {c.confidence:.0%}\n")
         lines.append("\n")
 
     if relevant:
         lines.append("## Related Papers\n\n")
         for p in sorted(relevant, key=lambda x: -x.relevance_score):
-            lines.append(f"- [[{p.filename_stem}|{p.title}]] - Relevance: {p.relevance_score:.0f}/10\n")
+            lines.append(f"- [[{p.filename_stem}|{p.title}]]\n")
+            lines.append(f"  - **Relevance**: {p.relevance_score:.0f}/10\n")
+            if p.summary:
+                lines.append(f"  - **Summary**:\n")
+                bullet_points = _extract_bullet_summary(p.summary)
+                for bp in bullet_points:
+                    lines.append(f"    - {bp}\n")
         lines.append("\n")
 
     output_path.write_text("".join(lines), encoding="utf-8")
@@ -187,6 +189,28 @@ def _extract_brief_summary(summary: str) -> str:
         # Return first substantive line
         return stripped[:200]
     return summary[:200]
+
+
+def _extract_bullet_summary(summary: str) -> list[str]:
+    """Extract key points from the full summary as bullet points."""
+    points = []
+    for line in summary.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        # Skip markdown headings
+        if stripped.startswith("#"):
+            continue
+        # Already a bullet point — clean it up
+        if stripped.startswith("- ") or stripped.startswith("* "):
+            point = stripped.lstrip("-* ").strip()
+            if point and not point.startswith("["):
+                points.append(point)
+        # Regular text line — include if substantive
+        elif len(stripped) > 30 and not stripped.startswith("[") and not stripped.startswith("**"):
+            points.append(stripped)
+    # Return up to 6 key points
+    return points[:6] if points else [summary[:200]]
 
 
 def write_idea_analysis(
@@ -253,5 +277,44 @@ def write_context_file(
         "tags": ["ai-generated", "context"],
     }
     content = _frontmatter(meta) + f"# AI Context - {project_name}\n\n{summary}\n"
+    output_path.write_text(content, encoding="utf-8")
+    return output_path
+
+
+def write_reference_md(
+    project_path: Path,
+    organized_content: str,
+    project_name: str,
+) -> Path:
+    """Write or update the organized Reference.md for a project.
+
+    If Reference.md already exists, saves to Reference_AI_Draft.md to avoid
+    overwriting the researcher's manual edits. If it doesn't exist, creates
+    Reference.md directly.
+
+    Args:
+        project_path: Path to the project folder.
+        organized_content: LLM-generated organized paper list content.
+        project_name: Name of the project.
+
+    Returns:
+        Path to the written file.
+    """
+    existing_ref = project_path / "Reference.md"
+
+    if existing_ref.exists():
+        # Don't overwrite user's manual Reference.md
+        output_path = project_path / "Reference_AI_Draft.md"
+    else:
+        output_path = project_path / "Reference.md"
+
+    meta = {
+        "type": "ai-reference",
+        "project": project_name,
+        "generated": datetime.now().strftime("%Y-%m-%d"),
+        "tags": ["ai-generated", "reference"],
+    }
+
+    content = _frontmatter(meta) + organized_content + "\n"
     output_path.write_text(content, encoding="utf-8")
     return output_path

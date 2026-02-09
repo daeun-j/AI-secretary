@@ -150,6 +150,166 @@ def config_sync(ctx):
         console.print("[yellow]All vault projects are already in config.[/yellow]")
 
 
+@config.command("update")
+@click.option("-p", "--project", "project_name", default=None, help="Specific project name")
+@click.option("--yes", "-y", is_flag=True, help="Apply without confirmation")
+@click.pass_context
+def config_update(ctx, project_name, yes):
+    """Update project keywords using LLM based on current project state."""
+    import yaml as _yaml
+
+    from ai_secretary.analysis.idea_analyzer import (
+        _build_recent_papers,
+        _read_previous_analysis,
+        _sort_and_budget_content,
+    )
+    from ai_secretary.analysis.prompts import KEYWORD_UPDATE_PROMPT
+    from ai_secretary.memory.context import ProjectContext
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    router = _get_router(cfg)
+    reader = _get_vault_reader(cfg)
+
+    if project_name:
+        project_names = [project_name]
+    else:
+        project_names = [p for p in cfg.projects]
+
+    if not project_names:
+        console.print("[yellow]No projects in config.[/yellow]")
+        return
+
+    updated = []
+
+    for pname in project_names:
+        console.print(f"\n[bold blue]Updating keywords for:[/bold blue] {pname}")
+
+        proj_cfg = cfg.projects.get(pname)
+        if not proj_cfg:
+            console.print(f"  [yellow]Not in config, skipping. Run 'config sync' first.[/yellow]")
+            continue
+
+        try:
+            project = reader.read_project(pname)
+        except FileNotFoundError:
+            console.print(f"  [red]Project not found in vault: {pname}[/red]")
+            continue
+
+        # Gather context
+        project_content = _sort_and_budget_content(project.raw_content, total_budget=3000)
+
+        pctx = ProjectContext(project, cfg.output.context_file)
+        ai_context = pctx.get_context_for_prompt() or "(not yet generated)"
+
+        recent_papers = _load_recent_papers(project.path)
+        recent_text = ""
+        if recent_papers:
+            titles = [f"- {p.title} ({p.published.year})" for p in recent_papers[:15]]
+            recent_text = "\n".join(titles)
+        else:
+            recent_text = "(no recent papers — run 'papers search' first)"
+
+        previous = _read_previous_analysis(project.path, cfg.output.analysis_folder, max_chars=1500)
+
+        current_main = proj_cfg.main_keywords or []
+        current_extra = proj_cfg.extra_keywords or []
+
+        prompt = KEYWORD_UPDATE_PROMPT.format(
+            project_name=pname,
+            current_main=", ".join(current_main) or "(none)",
+            current_extra=", ".join(current_extra) or "(none)",
+            project_content=project_content,
+            ai_context=ai_context,
+            recent_papers=recent_text,
+            analysis_topics=previous,
+        )
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+            transient=True,
+        ) as progress:
+            progress.add_task("Analyzing project for keyword suggestions...", total=None)
+            response = router.generate(
+                prompt=prompt,
+                role="context_builder",
+                max_tokens=1024,
+            ).content
+
+        # Parse YAML response
+        # Strip markdown fences if present
+        cleaned = response.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else cleaned
+        if cleaned.endswith("```"):
+            cleaned = cleaned.rsplit("```", 1)[0]
+        cleaned = cleaned.strip()
+
+        try:
+            suggested = _yaml.safe_load(cleaned)
+        except _yaml.YAMLError:
+            console.print(f"  [red]Could not parse LLM response as YAML. Raw output:[/red]")
+            console.print(f"  [dim]{response[:500]}[/dim]")
+            continue
+
+        if not isinstance(suggested, dict):
+            console.print(f"  [red]Unexpected response format.[/red]")
+            continue
+
+        new_main = suggested.get("main_keywords", current_main)
+        new_extra = suggested.get("extra_keywords", current_extra)
+
+        # Ensure they're lists of strings
+        new_main = [str(k) for k in new_main if k] if isinstance(new_main, list) else current_main
+        new_extra = [str(k) for k in new_extra if k] if isinstance(new_extra, list) else current_extra
+
+        # Show diff
+        console.print(f"\n  [bold]main_keywords:[/bold]")
+        old_set = set(current_main)
+        new_set = set(new_main)
+        for k in new_main:
+            if k not in old_set:
+                console.print(f"    [green]+ {k}[/green]")
+            else:
+                console.print(f"      {k}")
+        for k in current_main:
+            if k not in new_set:
+                console.print(f"    [red]- {k}[/red]")
+
+        console.print(f"\n  [bold]extra_keywords:[/bold]")
+        old_extra_set = set(current_extra)
+        new_extra_set = set(new_extra)
+        for k in new_extra:
+            if k not in old_extra_set:
+                console.print(f"    [green]+ {k}[/green]")
+            else:
+                console.print(f"      {k}")
+        for k in current_extra:
+            if k not in new_extra_set:
+                console.print(f"    [red]- {k}[/red]")
+
+        # Confirm
+        if not yes:
+            if not click.confirm(f"\n  Apply keyword changes for {pname}?", default=True):
+                console.print(f"  [dim]Skipped.[/dim]")
+                continue
+
+        proj_cfg.main_keywords = new_main
+        proj_cfg.extra_keywords = new_extra
+        updated.append(pname)
+        console.print(f"  [green]Keywords updated for {pname}.[/green]")
+
+    if updated:
+        config_path = Path(ctx.obj.get("config_path")) if ctx.obj.get("config_path") else None
+        save_config(cfg, config_path)
+        console.print(f"\n[bold green]Config saved. Updated {len(updated)} project(s).[/bold green]")
+    else:
+        console.print("\n[yellow]No changes applied.[/yellow]")
+
+    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests}[/dim]")
+
+
 @cli.group()
 def papers():
     """Paper search and discovery commands."""
@@ -217,6 +377,11 @@ def papers_search(ctx, project_name, max_results):
         # Collect search keywords for display
         search_keywords = main_kw + extra_kw if (main_kw or extra_kw) else project.keywords[:15]
 
+        # Load Research Goal from AI_Context for relevance scoring
+        pctx = ProjectContext(project, cfg.output.context_file)
+        ai_context = pctx.get_context_for_prompt()
+        research_goal = _extract_research_goal(ai_context)
+
         sources = cfg.arxiv.search_sources
 
         with Progress(
@@ -232,6 +397,7 @@ def papers_search(ctx, project_name, max_results):
                 arxiv_papers = search_and_filter(
                     project, cfg.arxiv, known_titles, router, categories,
                     main_keywords=main_kw, extra_keywords=extra_kw,
+                    research_goal=research_goal,
                 )
                 papers.extend(arxiv_papers)
                 progress.update(task, description=f"ArXiv: {len(arxiv_papers)} relevant papers")
@@ -257,7 +423,7 @@ def papers_search(ctx, project_name, max_results):
                 from ai_secretary.arxiv.search import score_relevance
                 scholar_only = [p for p in papers if p.source == "scholar" and p.relevance_score == 0.0]
                 if scholar_only:
-                    score_relevance(scholar_only, project, router)
+                    score_relevance(scholar_only, project, router, research_goal=research_goal)
                     # Filter low relevance
                     papers = [p for p in papers if p.relevance_score >= 5]
                 progress.update(task_s, description=f"Scholar: {len([p for p in papers if p.source == 'scholar'])} relevant papers")
@@ -445,6 +611,374 @@ def papers_interests(ctx, interest_name, max_results):
     console.print(f"[dim]OpenAI tokens: {router.usage.openai_tokens}[/dim]")
 
 
+def _find_relevant_annotations(
+    vault_path: Path,
+    project_keywords: list[str],
+    project_name: str,
+) -> list[dict]:
+    """Scan Annotations/ recursively for papers relevant to a project.
+
+    Returns list of dicts with keys: title, wikilink, year, authors, tags,
+    summary, topic_path (for categorization hints).
+    """
+    import yaml as _yaml
+    from ai_secretary.vault.reader import parse_frontmatter
+
+    ann_root = vault_path / "Annotations"
+    if not ann_root.exists():
+        return []
+
+    # Build keyword set for matching (lowercase)
+    kw_set = set()
+    for kw in project_keywords:
+        kw_set.add(kw.lower())
+        # Also add individual words from multi-word keywords
+        for word in kw.lower().split():
+            if len(word) > 3:
+                kw_set.add(word)
+    # Add project name words
+    for word in project_name.lower().split():
+        if len(word) > 3:
+            kw_set.add(word)
+
+    results = []
+    for md_file in sorted(ann_root.rglob("*.md")):
+        if md_file.name.startswith("."):
+            continue
+        try:
+            text = md_file.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+
+        meta, body = parse_frontmatter(text)
+        title = meta.get("title", md_file.stem)
+        tags = meta.get("tags", [])
+        if isinstance(tags, str):
+            tags = [tags]
+
+        # Score relevance: check tags, title words, topic folder path
+        rel_path = md_file.relative_to(ann_root)
+        path_str = str(rel_path).lower()
+        title_lower = title.lower()
+        tags_lower = {t.lower().replace("-", " ") for t in tags}
+
+        score = 0
+        # Check keyword matches against tags
+        for kw in kw_set:
+            if kw in tags_lower:
+                score += 3
+            if kw in title_lower:
+                score += 2
+            if kw in path_str:
+                score += 1
+
+        # Skip papers with no keyword match at all
+        if score < 2:
+            continue
+
+        # Build topic path for category hints (e.g., "Motion/Diffusion")
+        topic_parts = list(rel_path.parts[:-1])  # folders, not filename
+        topic_path = "/".join(topic_parts) if topic_parts else "General"
+
+        # Wikilink uses the file stem (matches Obsidian resolution)
+        # For nested paths, use full relative path without .md
+        wikilink = str(rel_path.with_suffix(""))
+        # But if stem is unique enough, just use stem (Obsidian resolves it)
+        wikilink_short = md_file.stem
+
+        year = meta.get("year")
+        authors = meta.get("authors", [])
+        if isinstance(authors, str):
+            authors = [authors]
+
+        # Extract a brief summary from body
+        summary_lines = []
+        for line in body.splitlines()[:20]:
+            s = line.strip()
+            if s and not s.startswith("#") and not s.startswith("---"):
+                summary_lines.append(s)
+            if len(" ".join(summary_lines)) > 300:
+                break
+        content_brief = " ".join(summary_lines)[:400]
+
+        results.append({
+            "title": title,
+            "wikilink": wikilink_short,
+            "wikilink_full": wikilink,
+            "year": year,
+            "authors": authors[:5],
+            "tags": tags[:10],
+            "summary": content_brief,
+            "topic_path": topic_path,
+            "relevance_score": score,
+            "source": "vault",
+        })
+
+    # Sort by relevance score descending
+    results.sort(key=lambda x: -x["relevance_score"])
+    return results
+
+
+@papers.command("reference")
+@click.option("-p", "--project", "project_name", required=True, help="Project name")
+@click.option("--max-results", default=100, type=int, help="Max results per query (default: 100)")
+@click.option("--years", default=5, type=int, help="Search window in years (default: 5)")
+@click.option("--vault-only", is_flag=True, help="Only use vault annotations, skip ArXiv/Scholar search")
+@click.pass_context
+def papers_reference(ctx, project_name, max_results, years, vault_only):
+    """Deep literature search: find papers from vault annotations + ArXiv/Scholar, generate organized Reference.md."""
+    from datetime import datetime, timedelta
+
+    from ai_secretary.analysis.prompts import REFERENCE_ORGANIZER_PROMPT
+    from ai_secretary.analysis.summarizer import summarize_papers
+    from ai_secretary.arxiv.search import (
+        build_search_queries,
+        score_relevance,
+        search_arxiv_deep,
+    )
+    from ai_secretary.memory.context import ProjectContext
+    from ai_secretary.scholar.search import search_scholar
+    from ai_secretary.vault.writer import write_paper_reference, write_reference_md
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    router = _get_router(cfg)
+    reader = _get_vault_reader(cfg)
+
+    known_titles = reader.get_all_known_paper_titles()
+
+    try:
+        project = reader.read_project(project_name)
+    except FileNotFoundError:
+        console.print(f"[red]Project not found: {project_name}[/red]")
+        return
+
+    console.print(f"\n[bold blue]Deep reference search for:[/bold blue] {project_name}")
+
+    # Get project config
+    proj_cfg = cfg.projects.get(project_name)
+    if proj_cfg and proj_cfg.extra_keywords:
+        project.keywords = list(dict.fromkeys(project.keywords + proj_cfg.extra_keywords))
+
+    categories = proj_cfg.categories if proj_cfg and proj_cfg.categories else None
+    main_kw = proj_cfg.main_keywords if proj_cfg else []
+    extra_kw = proj_cfg.extra_keywords if proj_cfg else []
+    search_keywords = main_kw + extra_kw if (main_kw or extra_kw) else project.keywords[:15]
+
+    # Load Research Goal from AI_Context for relevance scoring
+    from ai_secretary.memory.context import ProjectContext
+    pctx = ProjectContext(project, cfg.output.context_file)
+    ai_context = pctx.get_context_for_prompt()
+    research_goal = _extract_research_goal(ai_context)
+    sources = cfg.arxiv.search_sources
+
+    # ---------------------------------------------------------------
+    # Step 1: Scan vault Annotations/ for relevant papers you've read
+    # ---------------------------------------------------------------
+    console.print("  [dim]Scanning vault Annotations/ for relevant papers...[/dim]")
+    vault_annotations = _find_relevant_annotations(
+        Path(cfg.vault_path), search_keywords + list(project.keywords[:10]), project_name,
+    )
+    console.print(f"  [green]Found {len(vault_annotations)} relevant papers in vault[/green]")
+
+    # Build vault annotation entries for the organizer
+    vault_entries = []
+    for ann in vault_annotations:
+        year_str = f"{ann['year']}" if ann['year'] else "?"
+        authors_str = ", ".join(ann["authors"][:3]) if ann["authors"] else "Unknown"
+        tags_str = ", ".join(ann["tags"][:5]) if ann["tags"] else ""
+        entry = (
+            f"- **{ann['title']}** [VAULT — already read] ({year_str})\n"
+            f"  Wikilink: [[{ann['wikilink']}]]\n"
+            f"  Topic folder: {ann['topic_path']}\n"
+            f"  Authors: {authors_str}\n"
+            f"  Tags: {tags_str}\n"
+        )
+        if ann["summary"]:
+            entry += f"  Notes: {ann['summary'][:200]}\n"
+        vault_entries.append(entry)
+
+    # ---------------------------------------------------------------
+    # Step 2: Search ArXiv + Scholar for new papers (unless --vault-only)
+    # ---------------------------------------------------------------
+    papers = []
+    ref_count = 0
+
+    if not vault_only:
+        console.print(f"  [dim]Window: {years} years | Max results per query: {max_results}[/dim]")
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            # ArXiv deep search
+            if "arxiv" in sources:
+                task = progress.add_task("Deep searching ArXiv...", total=None)
+                arxiv_papers = search_arxiv_deep(
+                    project, cfg.arxiv, categories,
+                    main_keywords=main_kw, extra_keywords=extra_kw,
+                    years=years, max_results=max_results,
+                )
+                papers.extend(arxiv_papers)
+                progress.update(task, description=f"ArXiv: {len(arxiv_papers)} papers found")
+
+            # Google Scholar deep search
+            if "scholar" in sources:
+                task_s = progress.add_task("Deep searching Google Scholar...", total=None)
+                year_from = datetime.now().year - years
+                scholar_papers = search_scholar(
+                    main_keywords=main_kw,
+                    extra_keywords=extra_kw,
+                    project_name=project_name,
+                    max_results=min(max_results, 30),
+                    year_from=year_from,
+                )
+                arxiv_titles = {p.title.lower().strip() for p in papers}
+                for sp in scholar_papers:
+                    if sp.title.lower().strip() not in known_titles and sp.title.lower().strip() not in arxiv_titles:
+                        papers.append(sp)
+                progress.update(task_s, description=f"Scholar: {len([p for p in papers if p.source == 'scholar'])} papers")
+
+            if papers:
+                # Score relevance
+                progress.add_task("Scoring relevance...", total=None)
+                papers = score_relevance(papers, project, router, research_goal=research_goal)
+                papers = [p for p in papers if p.relevance_score >= cfg.arxiv.relevance_threshold]
+                papers.sort(key=lambda p: -p.relevance_score)
+
+                if papers:
+                    console.print(f"  [dim]{len(papers)} new relevant papers, summarizing...[/dim]")
+                    progress.add_task("Summarizing papers...", total=None)
+                    papers = summarize_papers(papers, project, router, cfg.arxiv.relevance_threshold)
+
+        # Write individual Reference pages for NEW papers
+        for p in papers:
+            if p.summary:
+                write_paper_reference(
+                    project_path=project.path,
+                    paper=p,
+                    project_name=project_name,
+                )
+                ref_count += 1
+
+        if ref_count:
+            console.print(f"  [green]New reference pages created:[/green] {ref_count}")
+    else:
+        console.print("  [dim]--vault-only: skipping ArXiv/Scholar search[/dim]")
+
+    # ---------------------------------------------------------------
+    # Step 3: Combine vault + new papers → organized Reference.md
+    # ---------------------------------------------------------------
+
+    # Read existing Reference.md if present
+    existing_ref_path = project.path / "Reference.md"
+    existing_content = ""
+    if existing_ref_path.exists():
+        try:
+            raw = existing_ref_path.read_text(encoding="utf-8")
+            if raw.startswith("---"):
+                end = raw.find("---", 3)
+                if end != -1:
+                    existing_content = raw[end + 3:].strip()
+                else:
+                    existing_content = raw
+            else:
+                existing_content = raw
+            console.print(f"  [dim]Existing Reference.md found ({len(existing_content)} chars), will merge[/dim]")
+        except OSError:
+            existing_content = ""
+
+    # Build new paper entries for the organizer
+    new_paper_entries = []
+    for p in papers:
+        wikilink = p.filename_stem
+        source_tag = f"[{p.source}]" if p.source != "arxiv" else ""
+        brief = ""
+        if p.summary:
+            for line in p.summary.splitlines():
+                s = line.strip()
+                if s and not s.startswith("#") and not s.startswith("[") and not s.startswith("**"):
+                    brief = s[:200]
+                    break
+        entry = (
+            f"- **{p.title}** {source_tag} ({p.published.year}, relevance: {p.relevance_score:.0f}/10)\n"
+            f"  Wikilink: [[{wikilink}|{p.title}]]\n"
+            f"  Authors: {', '.join(p.authors[:3])}\n"
+            f"  Abstract: {p.abstract[:300]}\n"
+        )
+        if brief:
+            entry += f"  AI Summary: {brief}\n"
+        new_paper_entries.append(entry)
+
+    # Combine: vault annotations first (higher priority — already read), then new papers
+    all_entries = []
+    if vault_entries:
+        all_entries.append("=== PAPERS FROM YOUR VAULT (already read — highest priority) ===\n")
+        all_entries.extend(vault_entries)
+    if new_paper_entries:
+        all_entries.append("\n=== NEW PAPERS FROM ARXIV/SCHOLAR ===\n")
+        all_entries.extend(new_paper_entries)
+
+    if not all_entries:
+        console.print("  [yellow]No papers to organize.[/yellow]")
+        return
+
+    paper_list_text = "\n".join(all_entries)
+
+    project_context = (
+        f"Keywords: {', '.join(search_keywords)}\n"
+        f"Ideas: {'; '.join(project.ideas[:5])}\n"
+    )
+
+    console.print(f"  [dim]Organizing {len(vault_annotations)} vault + {len(papers)} new papers into Reference.md...[/dim]")
+
+    organize_prompt = REFERENCE_ORGANIZER_PROMPT.format(
+        project_name=project_name,
+        project_context=project_context,
+        existing_reference=existing_content or "(no existing Reference.md)",
+        paper_list=paper_list_text,
+    )
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+        transient=True,
+    ) as progress:
+        progress.add_task("Generating organized Reference.md...", total=None)
+        organized = router.generate(
+            prompt=organize_prompt,
+            role="thinker",
+            max_tokens=8192,
+        ).content
+
+    # Write Reference.md
+    output_path = write_reference_md(
+        project_path=project.path,
+        organized_content=organized,
+        project_name=project_name,
+    )
+
+    if output_path.name == "Reference_AI_Draft.md":
+        console.print(f"  [yellow]Existing Reference.md preserved[/yellow]")
+        console.print(f"  [green]AI draft written to:[/green] {output_path}")
+        console.print(f"  [dim]Review and merge manually into Reference.md[/dim]")
+    else:
+        console.print(f"  [green]Reference.md written to:[/green] {output_path}")
+
+    # Update memory
+    if papers:
+        pctx = ProjectContext(project, cfg.output.context_file)
+        pctx.record_arxiv_search([p.arxiv_id for p in papers])
+
+    total = len(vault_annotations) + len(papers)
+    console.print(f"\n  [bold green]Done![/bold green] {total} papers ({len(vault_annotations)} vault + {len(papers)} new) organized")
+
+    # Print usage
+    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests} (remaining today: {router.usage.gemini_remaining})[/dim]")
+    console.print(f"[dim]OpenAI tokens: {router.usage.openai_tokens}[/dim]")
+
+
 @cli.command()
 @click.option("-p", "--project", "project_name", default=None, help="Specific project name")
 @click.option("--deep", is_flag=True, help="Deep analysis with mathematical rigor")
@@ -500,13 +1034,26 @@ def analyze(ctx, project_name, deep):
                 if ann_tags_lower & match_keywords:
                     related_anns.append(ann)
 
-        # --- Improvement #1: Load recent papers from Reference folder ---
-        recent_papers = _load_recent_papers(project.path)
+        # --- Load ArXiv Digests (recent paper discoveries with summaries) ---
+        digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
+        digest_text = _load_recent_digests(project.path, digest_folder)
 
-        # --- Load Reference.md content + resolve linked papers ---
-        ref_md_content, linked_papers = _load_reference_md(
-            project.path, Path(cfg.vault_path)
-        )
+        # --- Load Reference.md content (no wikilink resolution needed) ---
+        ref_md_path = project.path / "Reference.md"
+        ref_md_content = ""
+        if ref_md_path.exists():
+            try:
+                raw = ref_md_path.read_text(encoding="utf-8")
+                if raw.startswith("---"):
+                    end = raw.find("---", 3)
+                    if end != -1:
+                        ref_md_content = raw[end + 3:].strip()
+                    else:
+                        ref_md_content = raw
+                else:
+                    ref_md_content = raw
+            except OSError:
+                pass
 
         # --- Improvement #2: Use AI_Context ---
         pctx = ProjectContext(project, cfg.output.context_file)
@@ -537,11 +1084,10 @@ def analyze(ctx, project_name, deep):
                 router=router,
                 annotations=related_anns,
                 deep=deep,
-                recent_papers=recent_papers,
+                digest_text=digest_text,
                 ai_context=ai_context,
                 analysis_folder=cfg.output.analysis_folder,
                 reference_md_content=ref_md_content,
-                linked_papers=linked_papers,
                 on_step=on_step,
             )
 
@@ -553,11 +1099,9 @@ def analyze(ctx, project_name, deep):
 
         pctx.record_analysis()
 
-        n_papers = len(recent_papers) if recent_papers else 0
-        n_linked = len(linked_papers) if linked_papers else 0
         n_anns = len(related_anns)
-        console.print(f"  [dim]Context: {n_papers} recent papers, {n_linked} linked references, "
-                       f"{n_anns} annotations, {'with' if ai_context else 'no'} AI context[/dim]")
+        console.print(f"  [dim]Context: {n_anns} annotations, digests, "
+                       f"{'with' if ai_context else 'no'} AI context[/dim]")
         console.print(f"  [green]Analysis written to:[/green] {output_path}")
 
     console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests}[/dim]")
@@ -622,6 +1166,74 @@ def _load_recent_papers(project_path: Path) -> list:
         ))
 
     return papers
+
+
+def _load_recent_digests(
+    project_path: Path,
+    folder_name: str = "ArXiv_Digest",
+    max_files: int = 5,
+) -> str:
+    """Load recent ArXiv Digest files as context for chat.
+
+    Reads the last N digest files (sorted by filename = date) and
+    concatenates their content, stripping frontmatter.
+    """
+    digest_dir = project_path / folder_name
+    if not digest_dir.exists():
+        return "(no digests yet — run 'papers search' first)"
+
+    # Sort by filename (YYYY-MM-DD.md) descending, take last N
+    digest_files = sorted(digest_dir.glob("*.md"), reverse=True)[:max_files]
+
+    if not digest_files:
+        return "(no digests yet — run 'papers search' first)"
+
+    parts = []
+    for df in reversed(digest_files):  # chronological order (oldest first)
+        try:
+            text = df.read_text(encoding="utf-8")
+        except OSError:
+            continue
+
+        # Strip frontmatter
+        body = text
+        if text.startswith("---"):
+            end = text.find("---", 3)
+            if end != -1:
+                body = text[end + 3:].strip()
+
+        parts.append(body)
+
+    return "\n\n---\n\n".join(parts) if parts else "(no digests yet)"
+
+
+def _extract_research_goal(ai_context: str) -> str:
+    """Extract the Research Goal section from AI_Context.md content.
+
+    Looks for the '## Research Goal' or '**Research Goal**' section
+    and returns its content up to the next section heading.
+    """
+    if not ai_context:
+        return ""
+
+    import re
+
+    # Try to find "## Research Goal" or "**Research Goal**" section
+    # Match both markdown heading styles
+    patterns = [
+        r"##\s*Research Goal[:\s]*\n(.*?)(?=\n##|\n\*\*[A-Z]|\Z)",
+        r"\*\*Research Goal\*\*[:\s]*\n?(.*?)(?=\n\*\*[A-Z]|\n##|\Z)",
+        r"\d+\.\s*\*\*Research Goal\*\*[:\s]*\n?(.*?)(?=\n\d+\.\s*\*\*|\n##|\Z)",
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, ai_context, re.DOTALL | re.IGNORECASE)
+        if match:
+            goal = match.group(1).strip()
+            if goal:
+                return goal
+
+    return ""
 
 
 def _load_reference_md(
@@ -727,32 +1339,31 @@ def _load_reference_md(
 
 
 CHAT_SYSTEM_PROMPT = """\
-You are an AI research advisor for a PhD student. You have deep context about their project loaded below.
+OVERRIDE: You are now in CHAT mode. Ignore any prior instructions about providing pseudocode, deriving objectives, or writing formal analyses. This is a casual research conversation.
+
+You are an AI research advisor having a conversation with a PhD student. You have deep context about their project loaded below.
 
 PROJECT: {project_name}
 
-AI CONTEXT:
+AI CONTEXT (comprehensive project summary):
 {ai_context}
 
-RESEARCHER'S PAPER ORGANIZATION (Reference.md):
+PAPER ORGANIZATION (Reference.md):
 {reference_md}
 
-RECENT ARXIV PAPERS:
-{recent_papers}
+RECENT ARXIV DIGESTS (latest paper discoveries):
+{arxiv_digests}
 
-PREVIOUS ANALYSIS HIGHLIGHTS:
-{previous_analysis}
-
-KEY PROJECT FILES:
-{project_files}
-
-Guidelines:
-- Be technical and precise. Use proper notation: $inline$ and $$block$$.
-- Reference specific papers by name using [[wikilinks]].
+IMPORTANT GUIDELINES FOR CHAT:
+- This is a CONVERSATION, not a report. Answer what is asked — nothing more.
+- Be concise. If the student asks a simple question, give a short answer.
+- Do NOT provide code (Python, pseudocode, etc.) unless explicitly asked.
+- Do NOT write full mathematical derivations unless explicitly asked.
+- Reference specific papers using [[wikilinks]] when relevant.
+- Use $inline$ LaTeX only when math notation genuinely helps clarity.
 - Build on the researcher's existing ideas — don't start from scratch.
-- When suggesting methods, name specific architectures, loss functions, and papers.
 - Be honest about weaknesses and limitations.
-- Keep responses focused and actionable.
+- If you're unsure, say so rather than going off on tangents.
 """
 
 
@@ -762,12 +1373,6 @@ Guidelines:
 @click.pass_context
 def chat(ctx, project_name, role):
     """Interactive research discussion with project context loaded."""
-    from datetime import datetime
-    from ai_secretary.analysis.idea_analyzer import (
-        _build_recent_papers,
-        _read_previous_analysis,
-        _sort_and_budget_content,
-    )
     from ai_secretary.memory.context import ProjectContext
     from rich.markdown import Markdown
 
@@ -784,46 +1389,42 @@ def chat(ctx, project_name, role):
 
     console.print(f"\n[bold blue]Loading context for:[/bold blue] {project_name}")
 
-    # Load all context
-    recent_papers = _load_recent_papers(project.path)
-    ref_md_content, linked_papers = _load_reference_md(
-        project.path, Path(cfg.vault_path)
-    )
+    # Load context — simplified: AI_Context + Reference.md + recent digests
     pctx = ProjectContext(project, cfg.output.context_file)
     ai_context = pctx.get_context_for_prompt()
-    previous_analysis = _read_previous_analysis(
-        project.path, cfg.output.analysis_folder,
-    )
-    project_files = _sort_and_budget_content(
-        project.raw_content, total_budget=4000,
-    )
-    recent_text = _build_recent_papers(recent_papers)
 
-    # Build reference context
-    ref_lines = []
-    if ref_md_content:
-        ref_lines.append(ref_md_content[:2000])
-    if linked_papers:
-        for name, content in list(linked_papers.items())[:10]:
-            ref_lines.append(f"- **{name}**: {content[:150]}")
-    ref_text = "\n".join(ref_lines) if ref_lines else "(no Reference.md)"
+    # Reference.md — paper organization with wikilinks (capped)
+    ref_path = project.path / "Reference.md"
+    ref_text = "(no Reference.md)"
+    if ref_path.exists():
+        try:
+            raw = ref_path.read_text(encoding="utf-8")
+            # Strip frontmatter
+            if raw.startswith("---"):
+                end = raw.find("---", 3)
+                if end != -1:
+                    ref_text = raw[end + 3:].strip()[:3000]
+                else:
+                    ref_text = raw[:3000]
+            else:
+                ref_text = raw[:3000]
+        except OSError:
+            pass
+
+    # Recent ArXiv digests — last 5 search results with summaries
+    digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
+    digest_text = _load_recent_digests(project.path, digest_folder)
 
     # Build system prompt
     system = CHAT_SYSTEM_PROMPT.format(
         project_name=project_name,
-        ai_context=ai_context or "(not yet generated)",
+        ai_context=ai_context or "(not yet generated — run 'memory update' first)",
         reference_md=ref_text,
-        recent_papers=recent_text,
-        previous_analysis=previous_analysis,
-        project_files=project_files,
+        arxiv_digests=digest_text,
     )
 
     # Stats
-    n_papers = len(recent_papers)
-    n_linked = len(linked_papers) if linked_papers else 0
-    n_refs = len(project.referenced_papers)
-    console.print(f"  [dim]{n_papers} recent papers, {n_linked} linked references, "
-                   f"{n_refs} total refs, role: {role}[/dim]")
+    console.print(f"  [dim]Context: AI_Context + Reference.md + recent digests, role: {role}[/dim]")
     console.print(f"  [dim]Commands: /add <url or file> /save /role <name> /refresh /clear /exit[/dim]")
     console.print()
 
@@ -869,8 +1470,15 @@ def chat(ctx, project_name, role):
 
             elif cmd == "/refresh":
                 project = reader.read_project(project_name)
-                recent_papers = _load_recent_papers(project.path)
-                recent_text = _build_recent_papers(recent_papers)
+                ai_context = pctx.get_context_for_prompt()
+                digest_text = _load_recent_digests(project.path, digest_folder)
+                # Rebuild system prompt
+                system = CHAT_SYSTEM_PROMPT.format(
+                    project_name=project_name,
+                    ai_context=ai_context or "(not yet generated)",
+                    reference_md=ref_text,
+                    arxiv_digests=digest_text,
+                )
                 console.print("  [dim]Context refreshed.[/dim]")
                 continue
 
@@ -905,11 +1513,10 @@ def chat(ctx, project_name, role):
                 console.print(f"  [dim]Unknown command: {cmd}. Type /help[/dim]")
                 continue
 
-        # Build prompt with conversation history
+        # Add to conversation history
         history.append({"role": "user", "content": user_input})
-        prompt = _build_chat_prompt(history)
 
-        # Generate response
+        # Generate response using native multi-turn
         try:
             with Progress(
                 SpinnerColumn(),
@@ -918,16 +1525,17 @@ def chat(ctx, project_name, role):
                 transient=True,
             ) as progress:
                 progress.add_task("Thinking...", total=None)
-                response = router.generate(
-                    prompt=prompt,
+                response = router.generate_chat(
+                    messages=history,
                     role=current_role,
                     max_tokens=4096,
+                    system_prompt=system,
                 )
 
             assistant_msg = response.content
             history.append({"role": "assistant", "content": assistant_msg})
 
-            # Render as markdown
+            # Render as markdown in terminal (use /save to export raw markdown)
             console.print()
             console.print(Markdown(assistant_msg))
             console.print()
@@ -935,25 +1543,6 @@ def chat(ctx, project_name, role):
         except Exception as e:
             console.print(f"  [red]Error: {e}[/red]")
             history.pop()  # Remove the failed user message
-
-
-def _build_chat_prompt(history: list[dict[str, str]]) -> str:
-    """Build a prompt with conversation history for the LLM."""
-    if len(history) <= 1:
-        # Just the current message
-        return history[-1]["content"]
-
-    # Include conversation history (keep last 10 turns to fit context)
-    max_turns = 20  # 10 user + 10 assistant
-    recent = history[-max_turns:]
-
-    parts = ["Previous conversation:\n"]
-    for msg in recent[:-1]:
-        role_label = "Researcher" if msg["role"] == "user" else "Advisor"
-        parts.append(f"{role_label}: {msg['content']}\n")
-
-    parts.append(f"\nCurrent question:\n{recent[-1]['content']}")
-    return "\n".join(parts)
 
 
 def _save_chat_history(
@@ -1057,13 +1646,10 @@ def _add_url_context(
         abstract_match = re.search(r"Abstract:\s*(.+?)(?:Subjects:|Comments:|$)", text, re.DOTALL)
         if title_match and abstract_match:
             title = title_match.group(1).strip()[:200]
-            abstract = abstract_match.group(1).strip()[:2000]
+            abstract = abstract_match.group(1).strip()
             text = f"ArXiv Paper: {title}\n\nAbstract: {abstract}"
-        else:
-            text = text[:3000]
         label = f"ArXiv paper {arxiv_match.group(1)}"
     else:
-        text = text[:3000]
         label = url[:60]
 
     # Add as a context message in history
@@ -1154,8 +1740,6 @@ def _add_vault_file(
         if end != -1:
             body = content[end + 3:].strip()
 
-    # Cap at reasonable size
-    body = body[:4000]
     label = file_path.stem
 
     history.append({

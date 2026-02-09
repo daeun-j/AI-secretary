@@ -135,6 +135,70 @@ def search_arxiv(
     return results
 
 
+def search_arxiv_deep(
+    project: Project,
+    config: ArxivConfig,
+    categories: list[str] | None = None,
+    main_keywords: list[str] | None = None,
+    extra_keywords: list[str] | None = None,
+    years: int = 5,
+    max_results: int = 100,
+) -> list[PaperResult]:
+    """Deep ArXiv search for literature review (multi-year window, relevance-sorted).
+
+    Unlike search_arxiv which finds recent papers (7-day window sorted by date),
+    this searches a wider time range sorted by relevance for comprehensive
+    literature review and Reference.md generation.
+    """
+    cats = categories or config.default_categories
+    queries = build_search_queries(project, config, main_keywords, extra_keywords)
+    if not queries:
+        return []
+
+    cutoff = datetime.now() - timedelta(days=years * 365)
+    seen_ids: set[str] = set()
+    results: list[PaperResult] = []
+
+    client = arxiv.Client()
+
+    for query_text in queries:
+        cat_filter = " OR ".join(f"cat:{c}" for c in cats)
+        full_query = f"({query_text}) AND ({cat_filter})"
+
+        search = arxiv.Search(
+            query=full_query,
+            max_results=max_results,
+            sort_by=arxiv.SortCriterion.Relevance,
+        )
+
+        try:
+            for paper in client.results(search):
+                arxiv_id = paper.entry_id.split("/")[-1]
+                if arxiv_id in seen_ids:
+                    continue
+                seen_ids.add(arxiv_id)
+
+                pub_date = paper.published.replace(tzinfo=None)
+                if pub_date < cutoff:
+                    continue
+
+                results.append(
+                    PaperResult(
+                        arxiv_id=arxiv_id,
+                        title=paper.title.replace("\n", " "),
+                        authors=[a.name for a in paper.authors],
+                        abstract=paper.summary.replace("\n", " "),
+                        published=pub_date,
+                        categories=[c for c in paper.categories if c in cats] or list(paper.categories[:3]),
+                        pdf_url=paper.pdf_url or "",
+                    )
+                )
+        except Exception:
+            continue
+
+    return results
+
+
 def deduplicate(
     papers: list[PaperResult],
     known_titles: set[str],
@@ -152,22 +216,34 @@ def score_relevance(
     papers: list[PaperResult],
     project: Project,
     router: LLMRouter,
+    research_goal: str = "",
 ) -> list[PaperResult]:
-    """Score paper relevance using the searcher role."""
+    """Score paper relevance using the searcher role.
+
+    Args:
+        research_goal: Research Goal section extracted from AI_Context.md.
+            If provided, used as the primary project context for scoring.
+    """
     if not papers:
         return papers
 
-    project_context = (
-        f"Project: {project.name}\n"
-        f"Keywords: {', '.join(project.keywords[:15])}\n"
-        f"Ideas: {'; '.join(project.ideas[:5])}\n"
-    )
+    if research_goal:
+        project_context = (
+            f"Project: {project.name}\n"
+            f"Research Goal:\n{research_goal}\n"
+        )
+    else:
+        project_context = (
+            f"Project: {project.name}\n"
+            f"Keywords: {', '.join(project.keywords[:15])}\n"
+            f"Ideas: {'; '.join(project.ideas[:5])}\n"
+        )
 
     for paper in papers:
         prompt = (
             f"Rate the relevance of this paper to the research project on a scale of 0-10.\n\n"
             f"PROJECT CONTEXT:\n{project_context}\n\n"
-            f"PAPER:\nTitle: {paper.title}\nAbstract: {paper.abstract[:800]}\n\n"
+            f"PAPER:\nTitle: {paper.title}\nAbstract: {paper.abstract}\n\n"
             f"Reply with ONLY a single integer 0-10."
         )
         try:
@@ -194,11 +270,12 @@ def search_and_filter(
     main_keywords: list[str] | None = None,
     extra_keywords: list[str] | None = None,
     min_relevance: int = 5,
+    research_goal: str = "",
 ) -> list[PaperResult]:
     """Full pipeline: search -> dedup -> score -> filter -> sort."""
     papers = search_arxiv(project, config, categories, main_keywords, extra_keywords)
     papers = deduplicate(papers, known_titles)
-    papers = score_relevance(papers, project, router)
+    papers = score_relevance(papers, project, router, research_goal=research_goal)
     papers = [p for p in papers if p.relevance_score >= min_relevance]
     papers.sort(key=lambda p: -p.relevance_score)
     return papers

@@ -89,18 +89,33 @@ class ProjectContext:
 
     def generate_summary(self, router: LLMRouter) -> str:
         """Generate AI context summary for the project."""
-        file_contents = ""
+        # Priority files: include in full
+        priority_names = {"Idea.md", "Ideas.md", "Progression.md"}
+        priority_content = ""
+        other_content = ""
+        other_budget = 15000
+
         for name, content in self.project.raw_content.items():
-            file_contents += f"\n### {name}\n{content[:1500]}\n"
+            # Check if filename (last part of path) is a priority file
+            fname = name.rsplit("/", 1)[-1] if "/" in name else name
+            if fname in priority_names:
+                priority_content += f"\n### {name} [PRIORITY — FULL CONTENT]\n{content}\n"
+            else:
+                truncated = content[:1500]
+                entry = f"\n### {name}\n{truncated}\n"
+                if len(other_content) + len(entry) <= other_budget:
+                    other_content += entry
+
+        file_contents = priority_content + other_content
 
         prompt = CONTEXT_SUMMARY_PROMPT.format(
             project_name=self.project.name,
-            file_contents=file_contents[:6000],
+            file_contents=file_contents,
         )
         response = router.generate(
             prompt=prompt,
-            role="context_builder",
-            max_tokens=1024,
+            role="thinker",
+            max_tokens=4096,
         )
         return response.content
 

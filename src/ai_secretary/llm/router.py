@@ -89,22 +89,75 @@ class LLMRouter:
         role: str,
         temperature: float | None = None,
         max_tokens: int = 4096,
+        system_prompt: str | None = None,
     ) -> LLMResponse:
-        """Generate response using the LLM assigned to the given role."""
+        """Generate response using the LLM assigned to the given role.
+
+        Args:
+            system_prompt: Optional additional system prompt to combine with
+                the role's persona. Used by chat to inject project context.
+        """
         role_config = self._get_role_config(role)
         persona = self._load_persona(role_config.persona)
         client = self._get_client(role_config.provider, role_config.model)
 
         temp = temperature if temperature is not None else role_config.temperature
 
+        # Combine persona with custom system prompt if provided
+        effective_system = persona
+        if system_prompt:
+            effective_system = f"{persona}\n\n{system_prompt}" if persona else system_prompt
+
         response = client.generate(
             prompt=prompt,
-            system_prompt=persona,
+            system_prompt=effective_system,
             temperature=temp,
             max_tokens=max_tokens,
         )
 
         # Track usage
+        if role_config.provider == "gemini":
+            self.usage.record_gemini()
+        else:
+            self.usage.record_openai(response.input_tokens + response.output_tokens)
+
+        return response
+
+    def generate_chat(
+        self,
+        messages: list[dict[str, str]],
+        role: str,
+        temperature: float | None = None,
+        max_tokens: int = 4096,
+        system_prompt: str | None = None,
+    ) -> LLMResponse:
+        """Generate response from multi-turn conversation history.
+
+        Uses native multi-turn APIs (Gemini Content objects, OpenAI messages)
+        instead of flattening history into a single prompt string.
+
+        Args:
+            messages: List of {"role": "user"/"assistant", "content": "..."}.
+            system_prompt: Optional additional system prompt to combine with
+                the role's persona.
+        """
+        role_config = self._get_role_config(role)
+        persona = self._load_persona(role_config.persona)
+        client = self._get_client(role_config.provider, role_config.model)
+
+        temp = temperature if temperature is not None else role_config.temperature
+
+        effective_system = persona
+        if system_prompt:
+            effective_system = f"{persona}\n\n{system_prompt}" if persona else system_prompt
+
+        response = client.generate_chat(
+            messages=messages,
+            system_prompt=effective_system,
+            temperature=temp,
+            max_tokens=max_tokens,
+        )
+
         if role_config.provider == "gemini":
             self.usage.record_gemini()
         else:

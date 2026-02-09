@@ -6,7 +6,8 @@
       "Bash(python3:*)",
       "Bash(python -m pytest:*)",
       "Bash(python -c:*)",
-      "Bash(ai-secretary analyze:*)"
+      "Bash(ai-secretary analyze:*)",
+      "mcp__plugin_oh-my-claudecode_omc-tools__lsp_diagnostics"
     ]
   }
 }
