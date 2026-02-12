@@ -62,6 +62,9 @@ PROJECT: {project_name}
 AI CONTEXT (persistent summary from previous sessions):
 {ai_context}
 
+PROJECT TRACKER (researcher's manual status update):
+{project_tracker}
+
 KEY PROJECT FILES (sorted by relevance):
 {ideas_content}
 
@@ -74,14 +77,20 @@ RELATED ANNOTATIONS FROM VAULT:
 PREVIOUS ANALYSIS HIGHLIGHTS:
 {previous_analysis}
 
+ANALYSIS EVOLUTION SUMMARY:
+{analysis_evolution}
+
 Create a focused context brief covering:
 1. **Current Research Direction**: What is the project pursuing right now?
 2. **Key Technical Approach**: What methods/frameworks are being explored?
 3. **Recent Landscape**: How do the newly found papers relate? Any new trends?
-4. **Evolution Since Last Analysis**: What changed since the previous analysis?
-5. **Open Questions**: What needs to be resolved?
+4. **Evolution Since Last Analysis**: Reference the analysis evolution summary and tracker progress. What changed since the previous analysis? How has the formulation evolved?
+5. **Current Blockers**: What is the researcher stuck on? (from tracker)
+6. **Open Questions**: What needs to be resolved?
 
-Keep under 400 words. Be precise and technical. This brief will feed into deeper analysis steps.
+IMPORTANT: This is NOT a first analysis unless the evolution summary says so. Track what changed. Reference specific shifts in formulation, novelty ratings, and method evolution across previous analyses. If the researcher has updated their Project Tracker, incorporate their current focus and blockers.
+
+Keep under 500 words. Be precise and technical. This brief will feed into deeper analysis steps.
 """
 
 ANALYSIS_STEP2_FORMULATION_PROMPT = """\
@@ -138,6 +147,8 @@ EXISTING WORK IN RESEARCHER'S COLLECTION:
 
 PREVIOUS ANALYSIS ASSESSMENT:
 {previous_novelty}
+
+If multiple previous assessments are provided, note the TRAJECTORY of novelty ratings. Is novelty increasing, decreasing, or stable? What specific changes drove the trajectory?
 
 ## Novelty Assessment
 > Rate: [Low / Moderate / Moderate-High / High / Very High]
@@ -268,6 +279,9 @@ EXPERIMENT PLAN:
 RESEARCHER'S EXISTING REFERENCES (papers they already know):
 {reference_context}
 
+OPEN RESEARCH QUESTIONS (from Questions.md):
+{open_questions}
+
 Provide suggestions in these categories:
 
 ## Suggestions
@@ -285,6 +299,11 @@ Provide suggestions in these categories:
 ### Expand Scope
 - What extensions could turn this into a stronger contribution (e.g., multi-task, new domains, theoretical guarantees)?
 - Cross-project opportunities: could ideas from the researcher's other work apply here?
+
+### Address Open Questions
+- Which open questions could be partially or fully answered by this analysis?
+- What new experiments or readings could address the remaining open questions?
+- Are there any new questions raised by this analysis?
 
 ### Immediate Next Steps
 Prioritized list of 3-5 concrete actions the researcher should take this week:
@@ -396,4 +415,204 @@ main_keywords:
 extra_keywords:
   - "term one"
   - "term two"
+"""
+
+# ── Iterative Analysis: Critique and Refinement Prompts ──────────────
+
+ANALYSIS_CRITIQUE_PROMPT = """\
+You are a constructive peer reviewer evaluating a research formulation.
+Identify weaknesses to make the work stronger, not to tear it down.
+
+PROJECT: {project_name}
+
+PROPOSED FORMULATION:
+{formulation}
+
+RECENT PAPERS IN THIS AREA:
+{recent_papers}
+
+Provide a structured critique:
+
+## Critique
+
+### Logical Gaps
+- Are there unstated assumptions? Missing steps in the reasoning?
+- For each gap, rate severity: [Minor / Moderate / Major / Fatal]
+
+### Unsupported Claims
+- What claims lack evidence or justification?
+- Rate severity for each: [Minor / Moderate / Major / Fatal]
+
+### Missing Baselines
+- What obvious comparisons are absent?
+- What prior work should be acknowledged or compared against?
+
+### Unclear Novelty
+- Where is the novelty claim weakest?
+- What could a reviewer attack as incremental?
+
+### Methodological Weaknesses
+- What could break in practice?
+- What are the failure modes and edge cases?
+
+Rate each issue: [Minor / Moderate / Major / Fatal]
+A "Fatal" rating means the approach needs fundamental rethinking.
+
+End with a summary: list the top 3 issues that MUST be addressed.
+"""
+
+ANALYSIS_CRITIQUE_TOUGH_PROMPT = """\
+You are a harsh, skeptical senior reviewer at a top venue (NeurIPS/ICML/CVPR).
+Your job is to find every possible weakness. Better to hear it now than from Reviewer 2.
+
+PROJECT: {project_name}
+
+PROPOSED FORMULATION:
+{formulation}
+
+RECENT PAPERS IN THIS AREA:
+{recent_papers}
+
+Tear this apart:
+
+## Critique (Tough Mode)
+
+### Fatal Flaws
+- What makes this unacceptable for a top venue as-is?
+- What fundamental assumptions are wrong or unverified?
+
+### Logical Gaps
+- Every unstated assumption. Every missing step in the argument.
+- Severity: [Minor / Moderate / Major / Fatal]
+
+### Prior Work Overlap
+- What existing work does this substantially overlap with?
+- How does it NOT sufficiently differentiate from specific papers?
+- Is this incremental over [cite specific papers from the list]?
+
+### Experimental Validity Threats
+- What confounds would undermine the results?
+- What cherry-picking or unfair comparisons could be alleged?
+
+### Missing Theoretical Justification
+- What claims need formal proofs that are absent?
+- What convergence / optimality / consistency guarantees are missing?
+- Is the mathematical framework sound or hand-wavy?
+
+### Presentation Issues
+- What is unclear, ambiguous, or poorly motivated?
+
+Rate every issue: [Minor / Moderate / Major / Fatal]
+
+End with: "Recommendation: [Strong Reject / Reject / Weak Reject / Borderline / Weak Accept]"
+and a 1-sentence justification.
+"""
+
+ANALYSIS_REFINED_FORMULATION_PROMPT = """\
+Revise the research formulation below to address the critique.
+
+PROJECT: {project_name}
+
+ORIGINAL FORMULATION:
+{formulation}
+
+CRITIQUE:
+{critique}
+
+## Refined Formulation
+
+For each critique point raised:
+1. Acknowledge the weakness explicitly
+2. Provide a concrete fix, mitigation, or justification
+3. If a "Fatal" issue was raised, consider pivoting the approach
+
+Then rewrite the complete formulation with:
+- Strengthened and explicitly stated assumptions
+- Addressed gaps with concrete solutions
+- Clearer novelty positioning against specific prior work
+- Added baseline comparisons or theoretical justifications
+- Tighter mathematical framework where needed
+
+Keep the same structure as the original:
+## Problem Formulation
+## Mathematical Framework
+### Objective Function
+### Key Equations
+### Algorithm
+
+But with ALL identified weaknesses addressed or mitigated.
+Mark changes with > [!note] callouts explaining what was fixed and why.
+"""
+
+ANALYSIS_NOVELTY_PIVOT_PROMPT = """\
+The novelty assessment rated this work as **{novelty_level}**. This is insufficient for a \
+top venue. The researcher needs concrete direction to increase novelty.
+
+PROJECT: {project_name}
+
+CURRENT FORMULATION (after critique refinement):
+{formulation}
+
+NOVELTY ASSESSMENT:
+{novelty}
+
+RECENT PAPERS:
+{recent_papers}
+
+Suggest 2-3 specific pivots that preserve the core idea but substantially increase novelty:
+
+### Pivot 1: [Descriptive Name]
+- **What changes**: Specific modifications to the method/framework
+- **What stays**: Core elements preserved from the current approach
+- **Why more novel**: How this differentiates from existing work
+- **Key papers to position against**: Specific papers from the list
+- **Estimated difficulty**: [Low / Medium / High]
+- **Timeline impact**: How this affects the research timeline
+
+### Pivot 2: [Descriptive Name]
+...
+
+### Pivot 3: [Descriptive Name]
+...
+
+## Recommendation
+Which pivot offers the best novelty/effort tradeoff? Why?
+What is the minimum viable experiment to validate the pivoted approach?
+"""
+
+# ── Research Question Tracking Prompts ───────────────────────────────
+
+QUESTION_CHECK_PROMPT = """\
+Check if any of these recent papers address the researcher's open questions.
+
+OPEN QUESTIONS:
+{questions}
+
+RECENT PAPERS (titles + summaries from ArXiv digests):
+{papers}
+
+For each question that has a matching paper, output:
+QUESTION: [copy the question text]
+MATCH: [Yes or Partial]
+PAPER: [paper title]
+EVIDENCE: [1 sentence explaining how the paper relates to the question]
+
+Only report matches (Yes or Partial). Skip questions with no matches.
+If no questions have matches, output: NO MATCHES FOUND
+"""
+
+QUESTION_EXTRACTION_PROMPT = """\
+Extract research questions from this text. A research question is an unresolved \
+inquiry about methodology, theory, feasibility, or experimental design.
+
+TEXT:
+{text}
+
+Extract questions that are:
+- Substantive (not rhetorical or definitional)
+- Specific enough to be answerable through research
+- Related to methodology, theory, experiments, or comparisons
+
+Output each question on its own line, prefixed with "Q: ".
+If no research questions are found, output: NO QUESTIONS FOUND
 """

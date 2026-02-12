@@ -50,6 +50,11 @@ class OutputConfig(BaseModel):
     arxiv_digest_folder: str = "ArXiv_Digest"
     analysis_folder: str = "AI_Analysis"
     context_file: str = "AI_Context.md"
+    questions_file: str = "Questions.md"
+    idea_potential_folder: str = "idea/potential"
+    discussion_folder: str = "AI_Discussion"
+    template_folder: str = "Template"
+    tracker_file: str = "Project Tracker.md"
 
 
 class ScheduleConfig(BaseModel):
@@ -71,6 +76,7 @@ class InterestConfig(BaseModel):
 
 class Config(BaseModel):
     vault_path: str
+    vault_name: str | None = None  # obsidian-cli vault name (e.g., "Study")
     api_keys: APIKeys = Field(default_factory=APIKeys)
     roles: dict[str, RoleConfig] = Field(default_factory=lambda: dict(DEFAULT_ROLES))
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)

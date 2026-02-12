@@ -1,3 +1,4 @@
+README.md
 pyproject.toml
 src/ai_secretary/__init__.py
 src/ai_secretary/cli.py
@@ -12,6 +13,7 @@ src/ai_secretary/analysis/__init__.py
 src/ai_secretary/analysis/connections.py
 src/ai_secretary/analysis/idea_analyzer.py
 src/ai_secretary/analysis/prompts.py
+src/ai_secretary/analysis/questions.py
 src/ai_secretary/analysis/summarizer.py
 src/ai_secretary/arxiv/__init__.py
 src/ai_secretary/arxiv/search.py
@@ -26,7 +28,11 @@ src/ai_secretary/scholar/__init__.py
 src/ai_secretary/scholar/search.py
 src/ai_secretary/vault/__init__.py
 src/ai_secretary/vault/models.py
+src/ai_secretary/vault/obsidian_cli.py
 src/ai_secretary/vault/reader.py
 src/ai_secretary/vault/writer.py
 tests/test_arxiv.py
+tests/test_idea_management.py
+tests/test_obsidian_cli.py
+tests/test_questions.py
 tests/test_vault_reader.py

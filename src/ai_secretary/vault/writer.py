@@ -318,3 +318,311 @@ def write_reference_md(
     content = _frontmatter(meta) + organized_content + "\n"
     output_path.write_text(content, encoding="utf-8")
     return output_path
+
+
+IDEA_NOTE_TEMPLATE = """\
+---
+date: {date}
+status: raw
+tags: []
+related_interests: []
+---
+# {title}
+
+## Core Intuition
+
+
+## Problem
+
+
+## Approach Sketch
+
+
+## Related Work / Inspiration
+
+
+## Open Questions
+
+
+## Notes
+
+"""
+
+
+PROJECT_TEMPLATE = {
+    "Idea.md": """\
+---
+type: project-idea
+project: {project_name}
+created: {date}
+tags: []
+---
+# {project_name} - Research Ideas
+
+{idea_content}
+""",
+    "Reference.md": """\
+---
+type: reference
+project: {project_name}
+created: {date}
+tags: []
+---
+# {project_name} - References
+
+""",
+    "Progression.md": """\
+---
+type: progression
+project: {project_name}
+created: {date}
+tags: []
+---
+# {project_name} - Progression
+
+""",
+    "TODO.md": """\
+---
+type: todo
+project: {project_name}
+created: {date}
+tags: []
+---
+# {project_name} - TODO
+
+- [ ] Define core research question
+- [ ] Literature review
+- [ ] Initial experiment design
+""",
+}
+
+
+PROJECT_TRACKER_TEMPLATE = """\
+---
+type: project-tracker
+project: {project_name}
+created: {date}
+phase: Exploring
+tags: [project-tracker]
+---
+# {project_name} - Project Tracker
+
+> [!info] AI Integration
+> This file is for **you** to maintain manually. The AI reads it during `analyze`, `chat`, and `idea develop` but **never modifies it**. Keep it updated to get better AI feedback.
+>
+> **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Paused`
+>
+> **Wikilinks**: You can use `[[wikilinks]]` anywhere in this file to reference other notes (papers, ideas, experiments, etc.). The AI will automatically read the linked pages for richer context.
+> To prevent the AI from reading a specific link, add `(Don't Read)` right after it: `[[Some Note]] (Don't Read)`.
+
+## Current Focus
+<!-- What are you actively working on right now? 2-3 sentences. -->
+
+
+## Recent Progress
+<!-- Bullet points of what changed recently. -->
+-
+
+## Key Decisions Made
+<!-- Important choices and their rationale. -->
+-
+
+## Blockers & Issues
+<!-- What's preventing progress? -->
+-
+
+## Next Steps
+<!-- Prioritized action list. -->
+- [ ]
+
+## Experiment Log
+
+| Date | Experiment | Result | Insight |
+|------|-----------|--------|---------|
+|      |           |        |         |
+
+## Method Evolution
+<!-- How has your approach changed over time? Record pivots and why. -->
+
+
+## Notes
+<!-- Freeform notes, scratch space. -->
+
+"""
+
+
+def write_idea_template(vault_path: Path, template_folder: str = "Template") -> Path:
+    """Write the idea note template to the vault's Template folder for Obsidian reuse."""
+    template_dir = vault_path / template_folder
+    template_dir.mkdir(parents=True, exist_ok=True)
+    output_path = template_dir / "Idea Note.md"
+    # Write template with literal {placeholders} for Obsidian Templater
+    content = """\
+---
+date: {{date:YYYY-MM-DD}}
+status: raw
+tags: []
+related_interests: []
+---
+# {{title}}
+
+## Core Intuition
+
+
+## Problem
+
+
+## Approach Sketch
+
+
+## Related Work / Inspiration
+
+
+## Open Questions
+
+
+## Notes
+
+"""
+    output_path.write_text(content, encoding="utf-8")
+    return output_path
+
+
+def write_idea_note(
+    vault_path: Path,
+    idea_name: str,
+    potential_folder: str = "idea/potential",
+) -> Path:
+    """Create a new idea note from template in Project/idea/potential/."""
+    output_dir = vault_path / "Project" / potential_folder
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{idea_name}.md"
+    if output_path.exists():
+        raise FileExistsError(f"Idea note already exists: {output_path}")
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    title = idea_name.replace("_", " ").replace("-", " ").title()
+    content = IDEA_NOTE_TEMPLATE.format(date=date_str, title=title)
+    output_path.write_text(content, encoding="utf-8")
+    return output_path
+
+
+def write_project_tracker(
+    project_path: Path,
+    project_name: str,
+    tracker_file: str = "Project Tracker.md",
+) -> Path:
+    """Create a Project Tracker note in the project folder.
+
+    Never overwrites an existing tracker — the researcher maintains this file.
+    """
+    output_path = project_path / tracker_file
+    if output_path.exists():
+        return output_path  # Never overwrite
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    content = PROJECT_TRACKER_TEMPLATE.format(
+        project_name=project_name,
+        date=date_str,
+    )
+    output_path.write_text(content, encoding="utf-8")
+    return output_path
+
+
+def write_tracker_template(
+    vault_path: Path,
+    template_folder: str = "Template",
+) -> Path:
+    """Write a reusable Project Tracker template to the vault's Template folder."""
+    template_dir = vault_path / template_folder
+    template_dir.mkdir(parents=True, exist_ok=True)
+    output_path = template_dir / "Project Tracker.md"
+    content = """\
+---
+date: {{date:YYYY-MM-DD}}
+type: project-tracker
+project: "{{title}}"
+phase: Exploring
+tags: [project-tracker]
+---
+# {{title}} - Project Tracker
+
+> [!info] AI Integration
+> This file is for **you** to maintain manually. The AI reads it during `analyze`, `chat`, and `idea develop` but **never modifies it**. Keep it updated to get better AI feedback.
+>
+> **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Paused`
+>
+> **Wikilinks**: You can use `[[wikilinks]]` anywhere in this file to reference other notes (papers, ideas, experiments, etc.). The AI will automatically read the linked pages for richer context.
+> To prevent the AI from reading a specific link, add `(Don't Read)` right after it: `[[Some Note]] (Don't Read)`.
+
+## Current Focus
+
+
+## Recent Progress
+-
+
+## Key Decisions Made
+-
+
+## Blockers & Issues
+-
+
+## Next Steps
+- [ ]
+
+## Experiment Log
+
+| Date | Experiment | Result | Insight |
+|------|-----------|--------|---------|
+|      |           |        |         |
+
+## Method Evolution
+
+
+## Notes
+
+"""
+    output_path.write_text(content, encoding="utf-8")
+    return output_path
+
+
+def write_promoted_project(
+    vault_path: Path,
+    project_name: str,
+    idea_content: str = "",
+    discussion_content: str = "",
+) -> Path:
+    """Create a full project folder structure from a promoted idea.
+
+    Creates: Idea.md (seeded), Reference.md, Progression.md, TODO.md
+    Plus empty ArXiv_Digest/, AI_Analysis/, Reference/ folders.
+    """
+    project_dir = vault_path / "Project" / project_name
+    if project_dir.exists():
+        raise FileExistsError(f"Project folder already exists: {project_dir}")
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    date_str = datetime.now().strftime("%Y-%m-%d")
+
+    # Seed idea content from the idea note + discussion
+    combined_content = idea_content
+    if discussion_content:
+        combined_content += f"\n\n---\n\n## Discussion Notes\n\n{discussion_content}\n"
+
+    for filename, template in PROJECT_TEMPLATE.items():
+        content = template.format(
+            project_name=project_name,
+            date=date_str,
+            idea_content=combined_content if filename == "Idea.md" else "",
+        )
+        (project_dir / filename).write_text(content, encoding="utf-8")
+
+    # Create empty output folders
+    for folder in ["Reference", "ArXiv_Digest", "AI_Analysis"]:
+        (project_dir / folder).mkdir(exist_ok=True)
+
+    # Create Project Tracker
+    write_project_tracker(project_dir, project_name)
+
+    # Ensure vault template exists
+    write_tracker_template(vault_path)
+
+    return project_dir

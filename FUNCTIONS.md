@@ -1,269 +1,953 @@
 # AI Secretary — Function Reference
 
-This document describes what the AI Secretary system can do. It is a pure capability reference with no installation, configuration, or setup instructions.
+Complete guide to all commands, workflows, and features for the AI Secretary research assistant.
+
+## Command Tree
+
+```
+ai-secretary
+├── init
+├── config
+│   ├── show
+│   ├── sync
+│   └── update [-p PROJECT] [--yes]
+├── papers
+│   ├── search [-p PROJECT] [--max-results N]
+│   ├── interests [-n NAME] [--max-results N]
+│   └── reference -p PROJECT [--max-results N] [--years N] [--vault-only]
+├── analyze [-p PROJECT] [--deep] [--tough]
+├── chat -p PROJECT [--role ROLE] [--deep]
+├── memory
+│   ├── show [-p PROJECT]
+│   └── update [-p PROJECT]
+├── idea
+│   ├── list
+│   ├── new NAME
+│   ├── develop NAME [--role ROLE]
+│   └── promote NAME -n PROJECT
+├── questions
+│   ├── show [-p PROJECT]
+│   ├── extract [-p PROJECT]
+│   ├── add -p PROJECT "QUESTION"
+│   └── check [-p PROJECT]
+└── vault
+    ├── setup
+    ├── move SRC DEST
+    ├── batch-move PATTERN DEST
+    ├── backlinks NOTE
+    ├── orphans [-p PROJECT]
+    ├── stats
+    ├── open NOTE [-s SECTION]
+    ├── index [--force]
+    └── search QUERY [--mode]
+```
 
 ---
 
-## Paper Search
+## Workflows
 
-### Search All Projects
-`ai-secretary papers search`
+### Idea Track (Early-Stage Exploration)
 
-Searches ArXiv and Google Scholar for papers matching configured project keywords. Each project's main_keyword generates independent queries; extra_keywords are ORed together for broader results. Papers are scored 0-10 by LLM for relevance and filtered against a threshold. Papers below threshold are discarded; papers at or above threshold are written as individual Reference pages and consolidated into a daily digest.
+Flow for exploring new research directions before committing to a full project:
 
-**Deduplication**: Automatically deduplicates against existing papers in `Zotero.bib` and previously annotated papers.
+```
+interests config → papers interests → idea new → idea develop → idea promote
+```
+
+**Step-by-step**:
+
+1. **Configure interests** — Add personal interest topics to `~/.ai-secretary/config.yaml`
+2. **Search interest papers** — `papers interests` searches ArXiv/Scholar for each interest
+3. **Create idea** — `idea new "name"` creates note in `Project/idea/potential/` from template
+4. **Develop idea** — `idea develop "name"` opens adversarial chat session to stress-test the idea
+5. **Promote to project** — `idea promote "name" -n "ProjectName"` creates full project structure
+
+### Project Track (Active Research)
+
+Recommended workflow for ongoing research projects:
+
+```
+config sync → papers search → memory update → analyze → chat → iterate
+```
+
+**Step-by-step**:
+
+1. **Register project** — `config sync` auto-discovers from vault, or manually add to config
+2. **Fill Project Tracker** — Manually edit `Project Tracker.md` with current phase, focus, blockers
+3. **Search papers** — `papers search -p "Name"` generates digests and reference pages
+4. **Deep literature search** — `papers reference -p "Name"` creates organized Reference.md
+5. **Update memory** — `memory update` regenerates AI_Context.md from project files
+6. **Analyze** — `analyze -p "Name"` runs 8-step analysis pipeline with evolution tracking
+7. **Chat** — `chat -p "Name"` for interactive discussion with full project context
+8. **Track questions** — `questions extract` auto-extracts, `questions check` matches against papers
+9. **Iterate** — Repeat steps 2-8 as research progresses
+
+### Recommended Weekly Routine
+
+```bash
+ai-secretary papers search          # Find new papers across all projects
+ai-secretary papers interests       # Check interest areas for emerging topics
+ai-secretary memory update          # Refresh AI context for all projects
+ai-secretary analyze -p "Main Project"  # Run full analysis on active project
+# Update Project Tracker.md in Obsidian with progress
+ai-secretary questions check        # Check if new papers answer open questions
+```
+
+---
+
+## Command Reference
+
+### Setup & Config
+
+#### `init`
+
+Interactive setup wizard. Creates `~/.ai-secretary/config.yaml` with:
+- Vault path
+- API keys (Gemini, OpenAI)
+- Default LLM roles and models
+- ArXiv search parameters
+
+**Usage**: Run once after installation.
+
+#### `config show`
+
+Displays current configuration:
+- Vault path
+- API keys (masked)
+- LLM roles with provider/model assignments
+- Registered projects with keywords
+- Configured interests
+
+#### `config sync`
+
+Auto-discovers projects from vault `Project/` folder. For each project:
+- Extracts keywords from Idea.md using LLM
+- Suggests main_keywords and extra_keywords
+- Updates config.yaml
+
+**Usage**: Run after creating new projects in Obsidian or when project focus shifts.
+
+#### `config update [-p PROJECT] [--yes]`
+
+Uses LLM to suggest refined keywords based on:
+- Current Idea.md content
+- Recent AI_Analysis findings
+- ArXiv digest topics
+
+Shows diff of proposed changes and asks for confirmation (skip with `--yes`).
+
+**Flags**:
+- `-p PROJECT` — Update specific project (default: all projects)
+- `--yes` — Auto-accept suggestions without confirmation
+
+### Paper Search
+
+#### `papers search [-p PROJECT] [--max-results N]`
+
+Searches ArXiv and Google Scholar for relevant papers.
+
+**How it works**:
+- Each `main_keyword` generates an independent ArXiv query (core scope)
+- All `extra_keywords` are ORed together into one additional query (broadens search)
+- Papers scored 0-10 by LLM for relevance against project context
+- Papers with score >= threshold (default 5) are summarized and saved
+- Auto-checks open research questions against new papers
 
 **Output**:
-- `Project/<Name>/Reference/YYYY_Title_Author.md` — Individual paper summary pages with YAML frontmatter (date, type, project, authors, year, relevance)
-- `Project/<Name>/ArXiv_Digest/YYYY-MM-DD.md` — Consolidated daily digest with wikilinks and search keywords used
+- `Reference/<paper>.md` — Individual paper summaries (3 bullet points)
+- `ArXiv_Digest/YYYY-MM-DD.md` — Daily digest with Highly Relevant (>=7) and Related (5-6) sections
 
-### Search Single Project
-`ai-secretary papers search -p "Project Name"`
+**Flags**:
+- `-p PROJECT` — Search for specific project (default: all projects)
+- `--max-results N` — Max papers per query (default: from config)
 
-Searches only the specified project. Useful when refining keywords for a specific research direction.
+#### `papers interests [-n NAME] [--max-results N]`
 
-### Override Result Limit
-`ai-secretary papers search --max-results N`
+Same as `papers search` but for personal interest topics defined in config.
 
-Overrides the configured max results per project. Use when you want more or fewer results than the default.
+**Output**: `Project/idea/<interest>/ArXiv_Digest/YYYY-MM-DD.md`
 
-### Search Personal Interests
-`ai-secretary papers interests`
+**Flags**:
+- `-n NAME` — Search specific interest (default: all interests)
+- `--max-results N` — Max papers per query
 
-Searches papers for all configured personal interest topics (future project ideas). Creates output under `Project/idea/<Interest>/` with the same Reference and Digest structure as project searches.
+#### `papers reference -p PROJECT [--max-results N] [--years N] [--vault-only]`
 
-### Search Specific Interest
-`ai-secretary papers interests -n "Interest Name"`
+Deep literature search combining vault annotations with ArXiv/Scholar search.
 
-Searches papers for a single personal interest.
+**Process**:
+1. Reads existing annotations from `Annotations/` folder
+2. Searches ArXiv/Scholar for additional papers (unless `--vault-only`)
+3. Groups papers by topic using LLM
+4. Generates organized `Reference.md` with categorical structure
 
----
+**Output**: `Reference.md` with sections like "Motion Synthesis Methods", "Diffusion Models", etc.
 
-## Idea Analysis
+**Flags**:
+- `-p PROJECT` — Required: project to analyze
+- `--max-results N` — Max papers per category (default: 20)
+- `--years N` — Limit search to last N years (default: 5)
+- `--vault-only` — Skip external search, only organize vault annotations
 
-### Analyze All Projects
-`ai-secretary analyze`
+### Analysis
 
-Runs a complete 5-step analysis pipeline for every configured project. Each project receives an independent analysis with full context.
+#### `analyze [-p PROJECT] [--deep] [--tough]`
 
-**Output**: `Project/<Name>/AI_Analysis/YYYY-MM-DD.md` — Full analysis report
+8-step AI analysis pipeline for comprehensive research evaluation.
 
-### Analyze Single Project
-`ai-secretary analyze -p "Project Name"`
+**Pipeline Steps**:
 
-Runs the analysis pipeline for one project only.
+| Step | Role | What it does |
+|------|------|-------------|
+| 1. Context Synthesis | context_builder | Combines project files, digests, tracker, previous analyses |
+| 2. Problem Formulation | thinker | Mathematical framework, objectives, algorithm outline |
+| 3. Adversarial Critique | evaluator | Finds logical gaps, missing baselines, weak novelty claims |
+| 4. Refined Formulation | thinker | Rewrites formulation addressing all critique points |
+| 5. Novelty Assessment | evaluator | Rates Low/Moderate/High/Very High, compares against literature |
+| 6. Novelty Pivot | thinker | **Conditional**: triggered only if novelty is Low/Moderate |
+| 7. Experiment Design | evaluator | Feasibility, baselines, metrics, expected results |
+| 8. Suggestions | thinker | Concrete next steps, guidance on open questions |
 
-### Deep Mode
-`ai-secretary analyze --deep`
+**Context Sources** (auto-loaded):
+- Project files (Idea.md prioritized with full content)
+- Project Tracker.md (with resolved wikilinks)
+- ArXiv digests (last 5)
+- AI_Context.md (comprehensive project summary)
+- Previous analyses (last 2-3, full text + evolution summary)
+- Reference.md (paper organization)
+- Open questions from Questions.md
+- Related vault annotations matching project keywords
 
-Runs the same 5-step pipeline with increased mathematical rigor and larger token budgets. Produces more detailed theoretical analysis, convergence proofs (where applicable), complexity analysis, and deeper connections to established theory.
+**Output**: `AI_Analysis/YYYY-MM-DD.md` with all 8 steps + evolution tracking section
 
-### Pipeline Steps
+**Flags**:
+- `-p PROJECT` — Analyze specific project (default: all projects)
+- `--deep` — More mathematical rigor: convergence proofs, theoretical analysis, formal guarantees
+- `--tough` — NeurIPS/ICML harsh reviewer persona for critique step (brutal honesty)
 
-**Step 1: Context Synthesis** — Combines project files (Idea.md prioritized), recent papers from Reference folder, persistent AI_Context.md, and previous analysis into a focused research state brief.
+### Chat
 
-**Step 2: Problem Formulation** — Derives a precise mathematical framework with objective functions, key equations, formal constraints, and pseudocode algorithm. Deep mode includes theoretical analysis (convergence, complexity, information-theoretic interpretation).
+#### `chat -p PROJECT [--role ROLE] [--deep]`
 
-**Step 3: Novelty Assessment** — Compares proposed approach against recent literature and researcher's existing collection. Rates novelty from Low to Very High. Identifies the precise delta from existing work and gaps filled.
+Interactive research discussion with full project context.
 
-**Step 4: Experiment Design** — Plans feasibility (data, compute, implementation), ablations to isolate each contribution, baselines with justification, evaluation metrics, and expected results with failure modes.
+**Context Loaded**:
+- AI_Context.md (comprehensive project summary)
+- Project Tracker.md (with resolved wikilinks)
+- Reference.md (up to 3000 chars)
+- ArXiv digests (last 5 files)
+- Open questions from Questions.md
 
-**Step 5: Suggestions** — Proposes concrete next steps to strengthen novelty, improve the method, expand scope, and identifies immediate actions for the next week.
-
-### Context Sources
-
-All context is automatically resolved:
-- Project files with priority sorting (Idea.md > experiments/results > references)
-- Reference.md with [[wikilinks]] resolved from Annotations/ folder
-- Recent papers from Reference/*.md (up to 20 most recent)
-- AI_Context.md for persistent memory across sessions
-- Previous AI_Analysis/*.md for evolution tracking
-
----
-
-## Interactive Chat
-
-### Start Chat Session
-`ai-secretary chat -p "Project Name"`
-
-Begins an interactive discussion with full project context pre-loaded. The AI takes on a research advisor role with deep knowledge of the project.
-
-### Use Specific Role
-`ai-secretary chat -p "Project Name" --role evaluator`
-
-Starts chat using a specific LLM role. Available roles include thinker, evaluator, connector, and others defined in configuration.
-
-### Chat Commands
+**Chat Commands**:
 
 | Command | Description |
 |---------|-------------|
-| `/add <url>` | Fetch web page, extract text, add to conversation context |
-| `/add [[Paper Name]]` | Load paper from vault Annotations/ folder |
-| `/add <filename>` | Load markdown file from current vault |
-| `/save` | Save entire conversation to `Project/<Name>/AI_Discussion/YYYY-MM-DD_HHMM.md` |
-| `/role <name>` | Switch to a different LLM role mid-conversation |
-| `/refresh` | Reload all project context from vault (picks up new files, papers) |
-| `/clear` | Clear conversation history (keeps context) |
-| `/help` | Display command reference |
-| `/exit` or `/quit` | End chat session |
+| `/add <url>` | Fetch web page content and add to conversation context |
+| `/add [[Paper Name]]` | Load paper from vault `Annotations/` folder |
+| `/add filename.md` | Load any vault file by name |
+| `/challenge` | **(deep mode)** Critique your last statement adversarially |
+| `/decompose [topic]` | **(deep mode)** Break topic into sub-problems |
+| `/evidence <claim>` | **(deep mode)** Search context for supporting/contradicting evidence |
+| `/idea` | **(deep mode)** Generate novel research ideas from discussion |
+| `/save` | Save conversation to `AI_Discussion/YYYY-MM-DD_HHMM.md` |
+| `/role <name>` | Switch LLM role mid-chat (e.g., `/role thinker`) |
+| `/refresh` | Reload all context files (picks up changes from Obsidian) |
+| `/clear` | Clear conversation history |
+| `/exit` | End chat session |
 
-### Automatic Context
+**Flags**:
+- `-p PROJECT` — Required: project to discuss
+- `--role ROLE` — Start with specific LLM role (default: thinker)
+- `--deep` — Enable adversarial Socratic discussion mode
 
-The system automatically loads and makes available:
-- Reference.md and its resolved [[wikilinks]]
-- Recent papers from Reference/ folder (up to 10 papers)
-- AI_Context.md persistent memory
-- All previous analysis from AI_Analysis/ folder
-- Priority-sorted project files (up to 6000 token budget)
+### Memory
 
----
+#### `memory show [-p PROJECT]`
 
-## Memory Management
-
-### Display AI Context
-`ai-secretary memory show`
-
-Displays the persistent AI context for all projects. Shows last scan date, last ArXiv search, known paper count, and whether changes exist since last scan.
-
-### Display Single Project Context
-`ai-secretary memory show -p "Project Name"`
-
-Shows AI context for one project only.
-
-### Refresh AI Context
-`ai-secretary memory update`
-
-Re-scans the vault, extracts project state, and regenerates AI_Context.md for all projects. Updates memory with new findings from vault.
-
-### Refresh Single Project Context
-`ai-secretary memory update -p "Project Name"`
-
-Updates AI context for one project.
-
-### Context File Structure
-
-Each project has `Project/<Name>/AI_Context.md` containing:
-- Current research direction and technical approach
-- Recent landscape and trend analysis
-- Evolution since previous session
+Displays persistent AI context summary:
+- Last update timestamp
+- Paper count in digests
+- Recent significant changes
+- Key project themes
 - Open questions
-- Related work summary
+
+**Flags**:
+- `-p PROJECT` — Show specific project (default: all projects)
+
+#### `memory update [-p PROJECT]`
+
+Regenerates `AI_Context.md` from project files.
+
+**Process**:
+1. Reads **full** Idea.md and Progression.md (no truncation, highest priority)
+2. Reads other project files (Experiment.md, TODO.md, etc.) with 1500 char limit each
+3. Total context budget: 15,000 chars
+4. Uses `thinker` role (GPT-4o) for high-quality summarization
+5. Generates ~1500 word summary covering:
+   - Research goals and motivation
+   - Current methodology
+   - Project status and progress
+   - Open questions and challenges
+   - Related work and positioning
+   - Evolution over time
+
+**Output**: `AI_Context.md` (comprehensive project summary)
+
+**Flags**:
+- `-p PROJECT` — Update specific project (default: all projects)
+
+### Idea Management
+
+#### `idea list`
+
+Displays table of all ideas in `Project/idea/potential/`:
+
+```
+Name                Status      Tags              Related Interests
+dance-style-synth   Exploring   motion, dance     motion-generation
+```
+
+Shows: status (frontmatter property), tags, related interest topics.
+
+#### `idea new NAME`
+
+Creates idea note from template in `Project/idea/potential/`.
+
+**Template Sections**:
+- **Core Intuition** — One-paragraph vision
+- **Problem** — What gap does this address?
+- **Approach Sketch** — High-level method outline
+- **Related Work** — Relevant papers/projects
+- **Open Questions** — Uncertainties to resolve
+- **Notes** — Freeform thoughts
+
+**Usage**: `ai-secretary idea new "dance-style-synthesis"`
+
+#### `idea develop NAME [--role ROLE]`
+
+Adversarial chat session for stress-testing an idea.
+
+**Context Loaded**:
+- Idea note content
+- ALL interest digests (ArXiv papers for all configured interests)
+- Matched vault annotations (by idea keywords)
+- Extracted questions related to the idea
+
+**Chat Commands**:
+- `/promote` — Shortcut to promote idea to project
+- `/save` — Save conversation to idea folder
+- `/refresh` — Reload idea note and context
+- `/clear` — Clear conversation
+- `/exit` — End session
+
+**Flags**:
+- `--role ROLE` — LLM role for discussion (default: evaluator)
+
+**Usage**: `ai-secretary idea develop "dance-style-synthesis"`
+
+#### `idea promote NAME -n PROJECT`
+
+Promotes idea to full project structure.
+
+**Creates**:
+- `Project/{PROJECT}/` folder
+- `Idea.md` (seeded from idea note)
+- `Progression.md` (empty)
+- `Reference.md` (empty)
+- `TODO.md` (empty)
+- `Project Tracker.md` (from template)
+- Output folders: `Reference/`, `ArXiv_Digest/`, `AI_Analysis/`, `AI_Discussion/`
+
+**Next Step**: Run `ai-secretary config sync` to register project in config.
+
+**Usage**: `ai-secretary idea promote "dance-style-synthesis" -n "Dance Motion Generation"`
+
+### Research Questions
+
+#### `questions show [-p PROJECT]`
+
+Displays table with status indicators:
+
+```
+[ ] How can we disentangle style from content in motion?
+[~] What loss functions work for motion quality?
+[x] Can diffusion models generate diverse motions?
+```
+
+**Status**:
+- `[ ]` — Open (unanswered)
+- `[~]` — Partial (some progress)
+- `[x]` — Answered (resolved)
+
+**Flags**:
+- `-p PROJECT` — Show specific project (default: all projects)
+
+#### `questions extract [-p PROJECT]`
+
+Auto-extracts research questions from:
+- Idea.md (questions in bullet points or dedicated sections)
+- AI_Analysis files (open questions, future work sections)
+
+**Filtering**:
+- Removes rhetorical questions ("What if...", "Could we...")
+- Removes trivial/implementation questions
+- Deduplicates similar questions
+- Preserves context (source file, section)
+
+**Output**: Updates `Questions.md` with extracted questions (defaults to "open" status)
+
+**Flags**:
+- `-p PROJECT` — Extract for specific project (default: all projects)
+
+#### `questions add -p PROJECT "QUESTION"`
+
+Manually adds a research question.
+
+**Usage**: `ai-secretary questions add -p "Motion" "How to preserve temporal coherence in edited motions?"`
+
+#### `questions check [-p PROJECT]`
+
+LLM checks open questions against recent ArXiv digests.
+
+**Process**:
+1. Loads open/partial questions from Questions.md
+2. Loads recent ArXiv digests (last 10 files)
+3. For each question, LLM searches papers for relevant findings
+4. Reports matches with: paper title, relevance, evidence excerpt, confidence
+
+**Output**: Terminal report + optional update to Questions.md with links to relevant papers
+
+**Flags**:
+- `-p PROJECT` — Check specific project (default: all projects)
+
+**Integration**: Automatically runs after `papers search` to match new papers against questions.
+
+### Vault Utilities
+
+#### `vault setup`
+
+Interactive vault configuration setup. Sets vault path in config.
+
+#### `vault move SRC DEST`
+
+Move a note and update all wikilinks pointing to it.
+
+**Usage**: `ai-secretary vault move "Old Name" "New Name"`
+
+#### `vault batch-move PATTERN DEST`
+
+Bulk move notes matching glob pattern.
+
+**Usage**: `ai-secretary vault batch-move "Motion/*.md" "3D Motion/"`
+
+#### `vault backlinks NOTE`
+
+Find all notes with wikilinks pointing to specified note.
+
+**Usage**: `ai-secretary vault backlinks "Dance Motion Generation"`
+
+#### `vault orphans [-p PROJECT]`
+
+Find notes with no incoming wikilinks.
+
+**Flags**:
+- `-p PROJECT` — Search within specific project folder
+
+#### `vault stats`
+
+Display note counts per folder:
+
+```
+Folder              Notes
+Project/            42
+Annotations/        156
+Reference/          89
+```
+
+#### `vault open NOTE [-s SECTION]`
+
+Open note in default Obsidian vault.
+
+**Flags**:
+- `-s SECTION` — Scroll to specific section heading
+
+#### `vault index [--force]`
+
+Build search index for fast vault-wide search.
+
+**Flags**:
+- `--force` — Rebuild index even if exists
+
+#### `vault search QUERY [--mode]`
+
+Search vault with various modes:
+
+**Modes**:
+- `full` — Full-text search (default)
+- `title` — Search note titles only
+- `tag` — Search by tag
+- `wikilink` — Search wikilink targets
+
+**Usage**: `ai-secretary vault search "diffusion model" --mode full`
 
 ---
 
-## Configuration Management
+## Project Tracker
 
-### Initialize Configuration
-`ai-secretary init`
+The `Project Tracker.md` file is a manually-maintained note that provides rich context about current research state.
 
-Creates `~/.ai-secretary/config.yaml` interactively. Prompts for vault path and API keys. Configuration includes ArXiv categories, search window, relevance threshold, and LLM role definitions.
+**Created by**: `idea promote` (automatically) or manually from `Template/Project Tracker.md` template.
 
-### Display Configuration
-`ai-secretary config show`
+**Read by**: `analyze`, `chat`, `chat --deep` (and `/refresh` reloads it).
 
-Shows all settings in table format: vault path, API keys (masked), ArXiv categories, search window, relevance threshold, configured projects, and LLM roles with their providers and models.
+### Structure
 
-### Auto-Discover Projects
-`ai-secretary config sync`
+**Frontmatter**:
+```yaml
+---
+type: tracker
+project: "Project Name"
+phase: Formulating  # Exploring/Formulating/Implementing/Experimenting/Writing/Paused
+last_updated: 2026-02-11
+---
+```
 
-Scans the vault to discover new projects under Project/ folder. Automatically adds them to configuration and extracts keywords from their Idea.md files. Updates `~/.ai-secretary/config.yaml`.
+**Sections**:
+
+| Section | Purpose |
+|---------|---------|
+| **Current Focus** | What you're actively working on right now |
+| **Recent Progress** | Bullet points of recent developments and changes |
+| **Key Decisions Made** | Important choices with rationale |
+| **Blockers & Issues** | Current obstacles preventing progress |
+| **Next Steps** | Prioritized action list for immediate future |
+| **Experiment Log** | Table: Date \| Experiment \| Result \| Insight |
+| **Method Evolution** | How your approach has changed over time |
+| **Notes** | Freeform observations and thoughts |
+
+### Wikilink Resolution
+
+Any `[[wikilinks]]` in the tracker are automatically resolved — the AI reads the linked pages too.
+
+**Skip reading**: Add `(Don't Read)` after a link to prevent auto-loading:
+```
+[[Some Long Paper]] (Don't Read)
+```
+
+**Use cases**:
+- Link to specific experiments: `[[Experiment Log/2026-02-10]]`
+- Reference key papers: `[[Reference/Smith2024_DiffusionMotion]]`
+- Link to external resources: `[[Setup Instructions]]` (Don't Read)
 
 ---
 
 ## LLM Roles
 
-Each role serves a specific function in the AI Secretary pipeline. Roles are customizable via persona files at `~/.ai-secretary/personas/<role>.md`.
+Each role has a specialized persona and default model assignment. Configurable in `~/.ai-secretary/config.yaml`.
 
-| Role | Purpose | Default Model |
-|------|---------|---------------|
-| **searcher** | Paper relevance scoring (0-10 scale) | Gemini Flash |
-| **summarizer** | Paper abstraction into structured summaries | Gemini Flash |
-| **connector** | Cross-paper connection and citation pattern finding | GPT-4o-mini |
-| **thinker** | Deep analysis, mathematical formulation, suggestions | Gemini Pro |
-| **evaluator** | Novelty assessment, experiment feasibility, rigor | Gemini Flash |
-| **context_builder** | Project state summarization, evolution tracking | Gemini Flash |
+| Role | Purpose | Default Model | Temperature |
+|------|---------|---------------|-------------|
+| `searcher` | Paper relevance scoring (0-10 scale) | Gemini Flash | 0.3 |
+| `summarizer` | Paper summarization (3 bullet points) | Gemini Flash | 0.5 |
+| `connector` | Cross-paper connection finding | GPT-4o-mini | 0.6 |
+| `thinker` | Deep analysis, math framework, suggestions | GPT-4o | 0.7 |
+| `evaluator` | Novelty assessment, critique, experiments | GPT-4o-mini | 0.4 |
+| `context_builder` | Project state summarization | Gemini Flash | 0.5 |
 
-Each role has configurable temperature (randomness) and token budget.
+**Persona files**: `~/.ai-secretary/personas/<role>.md` (editable plain markdown)
+
+**Role switching**: Use `--role` flag or `/role` command in chat to override default.
 
 ---
 
-## Output Formats
+## Output Files
 
-All output uses Obsidian-compatible markdown with these conventions:
+All output uses Obsidian-compatible markdown with YAML frontmatter, `[[wikilinks]]`, callouts, and LaTeX.
 
-**YAML Frontmatter**:
-```yaml
----
-date: YYYY-MM-DD HH:MM
-type: [ai-analysis | ai-discussion | arxiv-digest]
-project: Project Name
-tags: [ai-generated, arxiv-digest, idea-analysis]
----
-```
+| File | Location | Generated by | Format |
+|------|----------|-------------|--------|
+| Paper reference | `Reference/<paper>.md` | `papers search`, `papers reference` | 3 bullet points (What/How/Relevance) |
+| ArXiv digest | `ArXiv_Digest/YYYY-MM-DD.md` | `papers search`, `papers interests` | Highly Relevant (>=7) + Related (5-6) sections |
+| Analysis report | `AI_Analysis/YYYY-MM-DD.md` | `analyze` | 8-step pipeline + evolution tracking |
+| AI context | `AI_Context.md` | `memory update` | ~1500 word project summary |
+| Chat transcript | `AI_Discussion/YYYY-MM-DD_HHMM.md` | `chat` → `/save` | Conversation with context metadata |
+| Research questions | `Questions.md` | `questions extract` | Table with status + source |
+| Project tracker | `Project Tracker.md` | `idea promote` (or manual) | Structured status note |
+| Organized references | `Reference.md` | `papers reference` | Categorized paper list with `[[wikilinks]]` |
 
-**Cross-References**: `[[Paper Name]]` for wikilinks to other papers in vault
+### Obsidian Markdown Features
+
+**Wikilinks**: `[[Paper Name]]`, `[[Note#Section]]`
 
 **Callouts**:
-- `> [!note]` for informational callouts
-- `> [!info]` for context
-- `> [!idea]` for suggestions
+```markdown
+> [!note] Key Finding
+> This is important context.
 
-**Mathematics**:
-- `$inline$` for inline LaTeX
-- `$$block$$` for display equations
+> [!idea] Research Direction
+> Potential avenue for exploration.
 
-**Tags**: All AI-generated content tagged with `#ai-generated`, `#arxiv-digest`, and/or `#idea-analysis`
+> [!warning] Known Issue
+> Be aware of this limitation.
+```
 
----
-
-## Reference Output Structure
-
-**Individual Paper Reference**:
-- Title, authors, year, publication link in frontmatter
-- Abstract rewrite (2-3 sentences core problem/solution)
-- Key contributions (bullet list)
-- Technical method summary (3-5 sentences with specific architectures, loss functions)
-- Connection to researcher's current work
-- Cross-paper connections
-- Actionable insight for researcher
-
-**ArXiv Digest**:
-- Daily snapshot of all papers found for project
-- Grouped by relevance score
-- Includes search keywords used
-- Links to individual Reference pages via wikilinks
-- Connection highlights between papers
-
-**AI Analysis Report**:
-- Evolution note comparing to previous analysis
-- Recent landscape summary (most relevant papers by score)
-- Problem formulation with formal notation
-- Mathematical framework and algorithm pseudocode
-- Novelty assessment rated Low to Very High
-- Significance for top-tier venues
-- Feasibility analysis
-- Experiment design with ablations and baselines
-- Concrete next steps (prioritized for this week)
+**LaTeX Math**:
+- Inline: `$\mathbf{x}_t = \sqrt{\alpha_t} \mathbf{x}_0 + \sqrt{1-\alpha_t} \epsilon$`
+- Block:
+```
+$$
+\mathcal{L} = \mathbb{E}_{t,\mathbf{x}_0,\epsilon} \left[ \| \epsilon - \epsilon_\theta(\mathbf{x}_t, t) \|^2 \right]
+$$
+```
 
 ---
 
-## Search Behavior
+## Search Strategy
 
-**Query Generation**: Each project's main_keyword spawns independent ArXiv/Scholar query. Extra_keywords are combined with OR logic.
+### Query Construction
 
-**Relevance Scoring**: Papers rated 0-10 by LLM based on project context. Configured threshold (default 5) determines what gets saved.
+**main_keywords**: Each generates an **independent** ArXiv query (core scope)
+**extra_keywords**: All ORed together into **one additional** query (broadens search)
 
-**Sources**: Searches both ArXiv (primary) and Google Scholar (fallback). Scholar results deduplicated against ArXiv and existing collection.
+**Example**:
+```yaml
+projects:
+  - name: "Dance Motion Generation"
+    main_keywords:
+      - "dance motion generation"
+      - "human motion synthesis"
+    extra_keywords:
+      - "text-to-motion"
+      - "diffusion editing"
+```
 
-**Filtering**: Papers automatically removed if already in Zotero.bib or previously created Reference pages.
+**Queries generated**:
+1. `"dance motion generation" AND ("motion" OR "generation" OR "deep learning")`
+2. `"human motion synthesis" AND ("motion" OR "generation" OR "deep learning")`
+3. `("text-to-motion" OR "diffusion editing") AND ("motion" OR "generation")`
+
+Total: **3 queries**
+
+### Relevance Scoring
+
+Papers are scored 0-10 by LLM (`searcher` role) against project context:
+- Project name
+- Main keywords
+- Idea.md summary
+- Recent analysis themes
+
+**Scoring Scale**:
+- **0-4**: Not relevant (filtered out)
+- **5-6**: Related (included in "Related Papers" section)
+- **7-10**: Highly relevant (included in "Highly Relevant" section)
+
+**Threshold**: Configurable in config.yaml (default: 5)
+
+### Digest Organization
+
+**ArXiv_Digest/YYYY-MM-DD.md** structure:
+
+1. **Highly Relevant** (score >= 7)
+   - Paper title as `[[wikilink]]`
+   - Relevance score
+   - 3 bullet points: What/How/Relevance
+
+2. **Connections** (if found)
+   - Papers linked via `[[wikilinks]]`
+   - Connection description
+   - Confidence level (as indented bullets)
+
+3. **Related Papers** (score 5-6)
+   - Paper title as `[[wikilink]]`
+   - Relevance score
+   - 3 bullet points: What/How/Relevance
+
+### Search Sources
+
+Configured per project in config.yaml:
+
+```yaml
+search_sources:
+  - arxiv
+  - scholar  # Google Scholar (can be rate-limited)
+```
+
+**ArXiv**: Fast, reliable, CS/AI focused
+**Scholar**: Broader coverage, can be slow/rate-limited
 
 ---
 
-## Memory Persistence
+## Configuration
 
-**AI_Context.md**: Persistent, project-scoped memory that survives between sessions. Updated by `memory update` command. Contains researcher's stated direction, methods explored, and related work synthesis.
+### Config File Location
 
-**AI_Analysis folder**: Historical archive of all analysis reports. Each report timestamped. Newer analyses automatically reference previous versions and track evolution.
+`~/.ai-secretary/config.yaml`
 
-**AI_Discussion folder**: Transcript history of all chat sessions with timestamps. Searchable archive of research advisor conversations.
+### Key Sections
 
+#### Vault
+```yaml
+vault_path: "/Users/username/Obsidian/Research Vault"
+```
+
+#### API Keys
+```yaml
+api_keys:
+  gemini: "YOUR_KEY_HERE"  # Also reads GEMINI_API_KEY env var
+  openai: "YOUR_KEY_HERE"  # Also reads OPENAI_API_KEY env var
+```
+
+#### Roles
+```yaml
+roles:
+  thinker:
+    provider: "openai"
+    model: "gpt-4o"
+    temperature: 0.7
+    persona_file: "thinker.md"
+```
+
+#### ArXiv Settings
+```yaml
+arxiv:
+  categories:
+    - "cs.CV"
+    - "cs.LG"
+    - "cs.AI"
+  search_window_days: 30
+  max_results_per_project: 50
+  relevance_threshold: 5
+  search_sources:
+    - "arxiv"
+    - "scholar"
+```
+
+#### Projects
+```yaml
+projects:
+  - name: "Dance Motion Generation"
+    main_keywords:
+      - "dance motion generation"
+      - "human motion synthesis"
+    extra_keywords:
+      - "text-to-motion"
+      - "diffusion editing"
+    categories:
+      - "cs.CV"
+      - "cs.GR"
+```
+
+#### Interests
+```yaml
+interests:
+  - name: "motion-generation"
+    keywords:
+      - "human motion generation"
+      - "motion synthesis"
+  - name: "active-inference"
+    keywords:
+      - "active inference"
+      - "free energy principle"
+```
+
+#### Output Folders
+```yaml
+output:
+  digest_folder: "ArXiv_Digest"
+  analysis_folder: "AI_Analysis"
+  context_file: "AI_Context.md"
+  discussion_folder: "AI_Discussion"
+  questions_file: "Questions.md"
+  tracker_file: "Project Tracker.md"
+```
+
+### Auto-Discovery
+
+`config sync` scans `Project/` folder and suggests keywords:
+
+1. Finds all project folders with `Idea.md`
+2. Uses LLM to extract main themes
+3. Suggests 2-3 main_keywords + 3-5 extra_keywords
+4. Shows diff and asks for confirmation
+5. Updates config.yaml
+
+---
+
+## Integration Points
+
+### Question Tracking Integration
+
+Research questions are automatically integrated into:
+
+1. **analyze** (step 8: Suggestions)
+   - Open questions loaded as context
+   - Suggestions explicitly address relevant questions
+   - Marks questions as "partial" or "answered" if progress made
+
+2. **papers search** (post-digest check)
+   - Automatically runs `questions check` after generating digest
+   - Matches new papers against open questions
+   - Reports findings in terminal
+
+3. **chat** (system prompt)
+   - Open questions loaded into context
+   - AI can reference questions in discussion
+   - Use `/refresh` to reload updated questions
+
+4. **idea develop** (system prompt)
+   - Questions related to idea topic loaded
+   - Helps identify gaps in idea formulation
+   - Guides adversarial questioning
+
+### Project Tracker Integration
+
+Project Tracker is loaded (with wikilink resolution) in:
+
+- `analyze` — All steps use tracker context
+- `chat` — Available via `/refresh`
+- `chat --deep` — Used to guide adversarial questioning
+
+### Evolution Tracking
+
+Analysis reports track project evolution:
+
+- **Short-term**: Compares current vs. previous analysis (1-2 reports back)
+- **Long-term**: Summarizes major shifts across all analyses
+- **Sections**: Changes in problem formulation, method, novelty assessment, experiments
+- **Output**: Dedicated "Evolution Summary" section in analysis report
+
+---
+
+## Paper Summary Format
+
+All paper summaries follow 3-bullet-point structure:
+
+**Template**:
+```markdown
+## [[Author2024_ShortTitle]]
+
+**Relevance**: 8/10
+
+- **What**: [One sentence describing core contribution]
+- **How**: [One sentence describing key method/architecture]
+- **Relevance**: [One sentence connecting to researcher's project]
+```
+
+**Example**:
+```markdown
+## [[Tevet2023_MotionDiffuse]]
+
+**Relevance**: 9/10
+
+- **What**: Introduces a transformer-based diffusion model for text-to-motion generation with high sample quality and diversity.
+- **How**: Uses classifier-free guidance and geometric losses to preserve motion naturalness while conditioning on text descriptions.
+- **Relevance**: Directly applicable to dance generation project; geometric losses could help preserve dance style constraints.
+```
+
+---
+
+## Tips & Best Practices
+
+### For Idea Track
+
+1. Start broad with interests configuration
+2. Review interest digests weekly to spot emerging trends
+3. Create idea notes early — don't wait for full clarity
+4. Use `idea develop` to stress-test assumptions before committing
+5. Promote to project only when core intuition is solid
+
+### For Project Track
+
+1. Keep Project Tracker.md updated — it's the AI's primary status source
+2. Run `memory update` after major changes to Idea.md or Progression.md
+3. Use `analyze --tough` periodically to get honest assessment
+4. Run `papers reference` when starting new project phase (updates organized view)
+5. Extract questions regularly (`questions extract`) to track knowledge gaps
+
+### For Paper Management
+
+1. Set relevance_threshold higher (6-7) for focused projects, lower (4-5) for exploratory
+2. Use extra_keywords liberally — they cast a wide net without polluting main searches
+3. Review digests in Obsidian, add notes directly to Reference pages
+4. Use `[[wikilinks]]` in your notes — AI reads them automatically
+5. Mark unread papers with `(Don't Read)` in tracker to avoid context bloat
+
+### For Chat Sessions
+
+1. Use `/add [[Paper]]` to bring specific papers into discussion
+2. In `--deep` mode, let the AI challenge you — best ideas come from defense
+3. Save important conversations with `/save` for future reference
+4. Use `/refresh` after editing files in Obsidian to reload context
+5. Switch roles (`/role thinker`) when you need different perspective
+
+### For Analysis
+
+1. Run `analyze` regularly (weekly for active projects)
+2. Use `--deep` when formulating mathematical framework
+3. Use `--tough` when preparing for paper submission
+4. Review evolution tracking section to see long-term progress
+5. Address suggestions in next iteration — track in Project Tracker
+
+---
+
+## Troubleshooting
+
+### Common Issues
+
+**API Rate Limits**:
+- Google Scholar can rate-limit aggressively
+- Solution: Use `search_sources: ["arxiv"]` in config, or reduce frequency
+
+**Empty Digests**:
+- Check relevance_threshold (might be too high)
+- Verify keywords match actual paper terminology
+- Run `config update` to refine keywords based on recent papers
+
+**Context Too Large**:
+- Add `(Don't Read)` after non-essential `[[wikilinks]]` in Project Tracker
+- Reduce number of digests loaded (edit context.py)
+- Split large Idea.md into sections
+
+**Slow Analysis**:
+- Use faster models for non-critical roles (Gemini Flash for summarizer)
+- Skip `--deep` flag for routine analyses
+- Reduce context by trimming old digests
+
+**Missing Questions**:
+- Questions must be in specific format (see `questions extract` filtering rules)
+- Manually add with `questions add` if auto-extraction misses
+- Check Questions.md source column to see what was found
+
+### Getting Help
+
+- Check config: `ai-secretary config show`
+- Review recent digests for paper coverage
+- Examine AI_Analysis reports for quality
+- Check `~/.ai-secretary/config.yaml` syntax (must be valid YAML)
+
+---
+
+## Version History
+
+**v2.1** (2026-02-11):
+- Added Project Tracker with wikilink resolution
+- Expanded analysis pipeline to 8 steps (added adversarial critique, refined formulation, novelty pivot)
+- Added `--tough` flag for harsh reviewer mode
+- Added research question tracking commands
+- Added `idea` commands for early-stage exploration
+- Added `chat --deep` with adversarial Socratic discussion
+- Added `papers reference` for deep literature organization
+
+**v2.0** (2026-02-08):
+- Multi-step analysis pipeline (5 steps)
+- Role-based LLM routing with personas
+- AI_Context.md generation with `thinker` role
+- Chat context expansion (3 sources)
+- Paper summary format standardization (3 bullets)
+- LLM-based relevance scoring
+
+**v1.0** (Initial release):
+- ArXiv + Google Scholar search
+- Basic paper summarization
+- Obsidian integration
+- Project configuration

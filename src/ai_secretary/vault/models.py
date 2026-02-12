@@ -83,3 +83,45 @@ class IdeaAnalysis:
     feasibility: str = ""
     suggested_experiments: list[str] = field(default_factory=list)
     full_content: str = ""
+    critique_text: str = ""
+    refined_formulation: str = ""
+    mode: str = "standard"  # standard | tough | deep
+
+
+@dataclass
+class IdeaNote:
+    """A raw idea note from Project/idea/potential/."""
+    name: str
+    path: Path
+    status: str = "raw"  # raw | developing | ready | promoted
+    tags: list[str] = field(default_factory=list)
+    related_interests: list[str] = field(default_factory=list)
+    core_intuition: str = ""
+    problem: str = ""
+    approach_sketch: str = ""
+    open_questions: list[str] = field(default_factory=list)
+    raw_content: str = ""
+    date: str = ""
+
+
+@dataclass
+class ResearchQuestion:
+    """A tracked research question."""
+    text: str
+    status: str = "open"  # open | partial | answered
+    tags: list[str] = field(default_factory=list)
+    source: str = ""
+    source_date: str = ""
+    related_papers: list[str] = field(default_factory=list)
+    evidence: str = ""
+    answer: str = ""
+    resolved_date: str = ""
+
+
+@dataclass
+class CritiqueResult:
+    """Result of adversarial critique step in iterative analysis."""
+    critique_text: str
+    severity_ratings: dict[str, str] = field(default_factory=dict)
+    has_fatal_issues: bool = False
+    key_weaknesses: list[str] = field(default_factory=list)

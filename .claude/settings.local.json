@@ -7,7 +7,12 @@
       "Bash(python -m pytest:*)",
       "Bash(python -c:*)",
       "Bash(ai-secretary analyze:*)",
-      "mcp__plugin_oh-my-claudecode_omc-tools__lsp_diagnostics"
+      "mcp__plugin_oh-my-claudecode_omc-tools__lsp_diagnostics",
+      "WebFetch(domain:github.com)",
+      "Bash(obsidian-cli:*)",
+      "Bash(ai-secretary vault:*)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(npm install:*)"
     ]
   }
 }

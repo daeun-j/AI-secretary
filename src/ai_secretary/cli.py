@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import click
@@ -30,6 +31,11 @@ def _get_router(config: Config):
 def _get_vault_reader(config: Config):
     from ai_secretary.vault.reader import VaultReader
     return VaultReader(config.vault_path)
+
+
+def _get_obsidian_cli(config: Config):
+    from ai_secretary.vault.obsidian_cli import ObsidianCLI
+    return ObsidianCLI(config.vault_path, config.vault_name)
 
 
 @click.group()
@@ -209,7 +215,7 @@ def config_update(ctx, project_name, yes):
         else:
             recent_text = "(no recent papers — run 'papers search' first)"
 
-        previous = _read_previous_analysis(project.path, cfg.output.analysis_folder, max_chars=1500)
+        previous, _ = _read_previous_analysis(project.path, cfg.output.analysis_folder)
 
         current_main = proj_cfg.main_keywords or []
         current_extra = proj_cfg.extra_keywords or []
@@ -434,17 +440,33 @@ def papers_search(ctx, project_name, max_results):
                 console.print("  [yellow]No relevant papers found.[/yellow]")
                 continue
 
-            progress.update(task, description="Summarizing papers...")
-            papers = summarize_papers(papers, project, router)
+            # Skip papers that already have a Reference page
+            ref_dir = project.path / "Reference"
+            existing_refs = set()
+            if ref_dir.exists():
+                existing_refs = {f.stem for f in ref_dir.glob("*.md")}
+
+            new_papers = [p for p in papers if p.filename_stem not in existing_refs]
+            existing_count = len(papers) - len(new_papers)
+            if existing_count:
+                progress.update(task, description=f"Skipping {existing_count} already summarized...")
+
+            # Only summarize new papers
+            if new_papers:
+                progress.update(task, description=f"Summarizing {len(new_papers)} new papers...")
+                new_papers = summarize_papers(new_papers, project, router)
+
+            # Combine: new (summarized) + existing (unsummarized but included in digest)
+            all_papers = new_papers + [p for p in papers if p.filename_stem in existing_refs]
 
             progress.update(task, description="Finding connections...")
-            relevant = [p for p in papers if p.relevance_score >= cfg.arxiv.relevance_threshold]
+            relevant = [p for p in all_papers if p.relevance_score >= cfg.arxiv.relevance_threshold]
             connections = find_connections(relevant, project, router) if relevant else []
 
-        # Write Reference pages for summarized papers only
+        # Write Reference pages for NEW summarized papers only
         from ai_secretary.vault.writer import write_paper_reference
         ref_count = 0
-        for p in papers:
+        for p in new_papers:
             if p.summary:
                 write_paper_reference(
                     project_path=project.path,
@@ -453,24 +475,45 @@ def papers_search(ctx, project_name, max_results):
                 )
                 ref_count += 1
 
-        # Write digest with search keywords and links to Reference pages
+        # Write digest (includes all papers — new and existing)
         output_path = write_arxiv_digest(
             project_path=project.path,
             project_name=pname,
-            papers=papers,
+            papers=new_papers,
             connections=connections,
             search_keywords=search_keywords,
             folder_name=cfg.output.arxiv_digest_folder,
         )
 
+        # --- Check if new papers address open questions ---
+        questions_path = project.path / cfg.output.questions_file
+        if questions_path.exists():
+            try:
+                from ai_secretary.analysis.questions import parse_questions_file, check_questions_against_papers
+                from ai_secretary.analysis.prompts import QUESTION_CHECK_PROMPT
+                open_qs = [q for q in parse_questions_file(questions_path) if q.status == "open"]
+                if open_qs:
+                    digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
+                    fresh_digest = _load_recent_digests(project.path, digest_folder, max_files=1)
+                    if fresh_digest:
+                        matches = check_questions_against_papers(
+                            open_qs, fresh_digest, router, QUESTION_CHECK_PROMPT,
+                        )
+                        if matches:
+                            console.print(f"\n  [bold yellow]Papers may address your open questions:[/bold yellow]")
+                            for q, evidence in matches:
+                                console.print(f"    [cyan]Q:[/cyan] {q.text[:80]}")
+                                console.print(f"    [dim]{evidence}[/dim]")
+            except Exception:
+                pass  # Question checking is best-effort
+
         # Update memory
-        pctx = ProjectContext(project, cfg.output.context_file)
-        pctx.record_arxiv_search([p.arxiv_id for p in papers])
+        pctx.record_arxiv_search([p.arxiv_id for p in all_papers])
 
         # Print summary
-        relevant_count = len([p for p in papers if p.relevance_score >= cfg.arxiv.relevance_threshold])
-        console.print(f"  [green]Found {len(papers)} papers, {relevant_count} highly relevant[/green]")
-        console.print(f"  [green]Reference pages created:[/green] {ref_count}")
+        relevant_count = len([p for p in all_papers if p.relevance_score >= cfg.arxiv.relevance_threshold])
+        console.print(f"  [green]Found {len(all_papers)} papers ({len(new_papers)} new, {existing_count} already in Reference/)[/green]")
+        console.print(f"  [green]New reference pages created:[/green] {ref_count}")
         console.print(f"  [green]Digest written to:[/green] {output_path}")
         if connections:
             console.print(f"  [green]Connections found:[/green] {len(connections)}")
@@ -982,8 +1025,9 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
 @cli.command()
 @click.option("-p", "--project", "project_name", default=None, help="Specific project name")
 @click.option("--deep", is_flag=True, help="Deep analysis with mathematical rigor")
+@click.option("--tough", is_flag=True, help="Harsh adversarial critique (NeurIPS reviewer mode)")
 @click.pass_context
-def analyze(ctx, project_name, deep):
+def analyze(ctx, project_name, deep, tough):
     """Analyze research ideas with AI (multi-step pipeline)."""
     from ai_secretary.analysis.idea_analyzer import analyze_idea
     from ai_secretary.memory.context import ProjectContext
@@ -1004,7 +1048,13 @@ def analyze(ctx, project_name, deep):
         return
 
     for pname in project_names:
-        console.print(f"\n[bold blue]Analyzing:[/bold blue] {pname} {'[deep mode]' if deep else ''}")
+        mode_tags = []
+        if deep:
+            mode_tags.append("deep mode")
+        if tough:
+            mode_tags.append("tough critique")
+        mode_str = f" [{', '.join(mode_tags)}]" if mode_tags else ""
+        console.print(f"\n[bold blue]Analyzing:[/bold blue] {pname}{mode_str}")
 
         try:
             project = reader.read_project(pname)
@@ -1059,13 +1109,28 @@ def analyze(ctx, project_name, deep):
         pctx = ProjectContext(project, cfg.output.context_file)
         ai_context = pctx.get_context_for_prompt()
 
+        # --- Load open research questions ---
+        open_questions_text = ""
+        questions_path = project.path / cfg.output.questions_file
+        if questions_path.exists():
+            try:
+                from ai_secretary.analysis.questions import parse_questions_file
+                open_qs = [q for q in parse_questions_file(questions_path) if q.status == "open"]
+                if open_qs:
+                    open_questions_text = "\n".join(f"- {q.text}" for q in open_qs[:10])
+            except Exception:
+                pass
+
         # --- Run multi-step analysis with progress ---
         step_labels = {
-            1: "Step 1/5: Building context...",
-            2: "Step 2/5: Formulating problem...",
-            3: "Step 3/5: Assessing novelty...",
-            4: "Step 4/5: Designing experiments...",
-            5: "Step 5/5: Generating suggestions...",
+            1: "Step 1/8: Building context...",
+            2: "Step 2/8: Formulating problem...",
+            3: "Step 3/8: Adversarial critique...",
+            4: "Step 4/8: Refining formulation...",
+            5: "Step 5/8: Assessing novelty...",
+            6: "Step 6/8: Generating pivot suggestions...",
+            7: "Step 7/8: Designing experiments...",
+            8: "Step 8/8: Generating suggestions...",
         }
 
         with Progress(
@@ -1073,7 +1138,7 @@ def analyze(ctx, project_name, deep):
             TextColumn("[progress.description]{task.description}"),
             console=console,
         ) as progress:
-            task = progress.add_task("Step 1/5: Building context...", total=None)
+            task = progress.add_task("Step 1/8: Building context...", total=None)
 
             def on_step(name: str, num: int, total: int):
                 label = step_labels.get(num, f"Step {num}/{total}: {name}...")
@@ -1084,11 +1149,15 @@ def analyze(ctx, project_name, deep):
                 router=router,
                 annotations=related_anns,
                 deep=deep,
+                tough=tough,
                 digest_text=digest_text,
                 ai_context=ai_context,
                 analysis_folder=cfg.output.analysis_folder,
                 reference_md_content=ref_md_content,
                 on_step=on_step,
+                open_questions=open_questions_text,
+                tracker_file=cfg.output.tracker_file,
+                vault_path=cfg.vault_path,
             )
 
         output_path = write_idea_analysis(
@@ -1101,7 +1170,7 @@ def analyze(ctx, project_name, deep):
 
         n_anns = len(related_anns)
         console.print(f"  [dim]Context: {n_anns} annotations, digests, "
-                       f"{'with' if ai_context else 'no'} AI context[/dim]")
+                       f"{'with' if ai_context else 'no'} AI context + tracker[/dim]")
         console.print(f"  [green]Analysis written to:[/green] {output_path}")
 
     console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests}[/dim]")
@@ -1338,6 +1407,40 @@ def _load_reference_md(
     return content, linked_papers
 
 
+IDEA_DEVELOP_SYSTEM_PROMPT = """\
+You are an adversarial research advisor helping a PhD student develop a raw research idea \
+into a concrete research project.
+
+Your job is to stress-test the idea, find gaps, and help strengthen it until it's ready \
+to become a real project.
+
+IDEA NOTE:
+{idea_content}
+
+RELATED INTEREST PAPERS (ArXiv Digests from interest topics):
+{interest_digests}
+
+RELEVANT ANNOTATIONS:
+{annotations}
+
+OPEN QUESTIONS FROM THIS IDEA:
+{open_questions}
+
+GUIDELINES:
+- Challenge assumptions vigorously. Ask "why?" and "what if not?"
+- When the student describes a vague approach, demand specifics
+- Decompose complex ideas into sub-problems
+- Suggest specific papers from the digests that could inform the idea
+- Reference papers using [[wikilinks]] when relevant
+- Help identify: What is the core novelty? What is the simplest experiment to validate it?
+- If the idea raises research questions, note them explicitly
+- Probe the open questions listed above — can any be answered? Are they the right questions?
+- Be constructive but brutally honest about weaknesses
+- Use $inline$ LaTeX when mathematical precision helps
+- If the idea seems ready for a full project, suggest using /promote
+"""
+
+
 CHAT_SYSTEM_PROMPT = """\
 OVERRIDE: You are now in CHAT mode. Ignore any prior instructions about providing pseudocode, deriving objectives, or writing formal analyses. This is a casual research conversation.
 
@@ -1348,11 +1451,16 @@ PROJECT: {project_name}
 AI CONTEXT (comprehensive project summary):
 {ai_context}
 
+PROJECT TRACKER (researcher's current state):
+{project_tracker}
+
 PAPER ORGANIZATION (Reference.md):
 {reference_md}
 
 RECENT ARXIV DIGESTS (latest paper discoveries):
 {arxiv_digests}
+
+{open_questions}
 
 IMPORTANT GUIDELINES FOR CHAT:
 - This is a CONVERSATION, not a report. Answer what is asked — nothing more.
@@ -1364,14 +1472,55 @@ IMPORTANT GUIDELINES FOR CHAT:
 - Build on the researcher's existing ideas — don't start from scratch.
 - Be honest about weaknesses and limitations.
 - If you're unsure, say so rather than going off on tangents.
+- Reference the project tracker to understand what the researcher is currently focused on and blocked by.
+- If the conversation touches on a tracked open question, mention it.
+"""
+
+
+DEEP_CHAT_SYSTEM_PROMPT = """\
+You are in DEEP CHAT mode — an adversarial research discussion.
+
+You are a rigorous research advisor. Your approach:
+1. CHALLENGE assumptions — when the student makes a claim, ask for evidence or counter-examples
+2. DECOMPOSE problems — when discussing complex topics, break them into well-defined sub-problems
+3. PLAY DEVIL'S ADVOCATE — present the strongest counter-argument to their position
+4. TEST HYPOTHESES — search the loaded context for supporting and contradicting evidence
+
+PROJECT: {project_name}
+
+AI CONTEXT:
+{ai_context}
+
+PROJECT TRACKER (researcher's current state):
+{project_tracker}
+
+PAPER ORGANIZATION (Reference.md):
+{reference_md}
+
+RECENT ARXIV DIGESTS:
+{arxiv_digests}
+
+{open_questions}
+
+GUIDELINES:
+- Be Socratic: ask probing questions before giving answers
+- When the student states a hypothesis, immediately look for counter-evidence in the papers above
+- Use the project tracker to ground your challenges in the researcher's actual current focus and blockers
+- Reference specific papers using [[wikilinks]]
+- Use $inline$ and $$block$$ LaTeX when mathematical precision matters
+- If you spot a logical flaw, say so directly — don't hedge
+- Suggest experiments that could falsify claims
+- Keep responses focused: address one point deeply rather than many superficially
+- If the conversation touches on an open research question, proactively note it
 """
 
 
 @cli.command()
 @click.option("-p", "--project", "project_name", required=True, help="Project name")
 @click.option("--role", default="thinker", help="LLM role to use (default: thinker)")
+@click.option("--deep", is_flag=True, help="Adversarial deep discussion mode")
 @click.pass_context
-def chat(ctx, project_name, role):
+def chat(ctx, project_name, role, deep):
     """Interactive research discussion with project context loaded."""
     from ai_secretary.memory.context import ProjectContext
     from rich.markdown import Markdown
@@ -1415,17 +1564,54 @@ def chat(ctx, project_name, role):
     digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
     digest_text = _load_recent_digests(project.path, digest_folder)
 
-    # Build system prompt
-    system = CHAT_SYSTEM_PROMPT.format(
-        project_name=project_name,
-        ai_context=ai_context or "(not yet generated — run 'memory update' first)",
-        reference_md=ref_text,
-        arxiv_digests=digest_text,
+    # Load project tracker (with wikilink resolution)
+    from ai_secretary.analysis.idea_analyzer import _read_project_tracker
+    tracker_text = _read_project_tracker(
+        project.path, cfg.output.tracker_file, vault_path=Path(cfg.vault_path),
     )
 
+    # Load open research questions if Questions.md exists
+    questions_text = ""
+    questions_path = project.path / "Questions.md"
+    if questions_path.exists():
+        try:
+            from ai_secretary.analysis.questions import parse_questions_file
+            open_qs = [q for q in parse_questions_file(questions_path) if q.status == "open"]
+            if open_qs:
+                questions_text = "OPEN RESEARCH QUESTIONS:\n" + "\n".join(
+                    f"- {q.text}" for q in open_qs[:10]
+                )
+        except ImportError:
+            pass  # questions module not yet available
+
+    # Build system prompt
+    if deep:
+        system = DEEP_CHAT_SYSTEM_PROMPT.format(
+            project_name=project_name,
+            ai_context=ai_context or "(not yet generated — run 'memory update' first)",
+            project_tracker=tracker_text,
+            reference_md=ref_text,
+            arxiv_digests=digest_text,
+            open_questions=questions_text,
+        )
+        mode_label = "[bold red]DEEP MODE[/bold red] — adversarial discussion"
+    else:
+        system = CHAT_SYSTEM_PROMPT.format(
+            project_name=project_name,
+            ai_context=ai_context or "(not yet generated — run 'memory update' first)",
+            project_tracker=tracker_text,
+            reference_md=ref_text,
+            arxiv_digests=digest_text,
+            open_questions=questions_text,
+        )
+        mode_label = f"[dim]Role: {role}[/dim]"
+
     # Stats
-    console.print(f"  [dim]Context: AI_Context + Reference.md + recent digests, role: {role}[/dim]")
-    console.print(f"  [dim]Commands: /add <url or file> /save /role <name> /refresh /clear /exit[/dim]")
+    console.print(f"  {mode_label}")
+    has_tracker = not tracker_text.startswith("(no Project Tracker") and not tracker_text.startswith("(Project Tracker exists but")
+    tracker_tag = " + tracker" if has_tracker else ""
+    console.print(f"  [dim]Context: AI_Context + Reference.md + recent digests{tracker_tag}[/dim]")
+    console.print(f"  [dim]Commands: /add /challenge /decompose /evidence /idea /save /role /refresh /clear /exit[/dim]")
     console.print()
 
     # Conversation loop
@@ -1447,6 +1633,9 @@ def chat(ctx, project_name, role):
             cmd_parts = user_input.split(maxsplit=1)
             cmd = cmd_parts[0].lower()
             cmd_arg = cmd_parts[1] if len(cmd_parts) > 1 else ""
+
+            # Flag to generate response after command processing
+            generate_after_command = False
 
             if cmd == "/exit" or cmd == "/quit":
                 console.print("[dim]Goodbye![/dim]")
@@ -1472,13 +1661,41 @@ def chat(ctx, project_name, role):
                 project = reader.read_project(project_name)
                 ai_context = pctx.get_context_for_prompt()
                 digest_text = _load_recent_digests(project.path, digest_folder)
-                # Rebuild system prompt
-                system = CHAT_SYSTEM_PROMPT.format(
-                    project_name=project_name,
-                    ai_context=ai_context or "(not yet generated)",
-                    reference_md=ref_text,
-                    arxiv_digests=digest_text,
+                # Reload questions for both modes
+                questions_text = ""
+                questions_path = project.path / "Questions.md"
+                if questions_path.exists():
+                    try:
+                        from ai_secretary.analysis.questions import parse_questions_file
+                        open_qs = [q for q in parse_questions_file(questions_path) if q.status == "open"]
+                        if open_qs:
+                            questions_text = "OPEN RESEARCH QUESTIONS:\n" + "\n".join(
+                                f"- {q.text}" for q in open_qs[:10]
+                            )
+                    except ImportError:
+                        pass
+                # Reload tracker (with wikilink resolution)
+                tracker_text = _read_project_tracker(
+                    project.path, cfg.output.tracker_file, vault_path=Path(cfg.vault_path),
                 )
+                if deep:
+                    system = DEEP_CHAT_SYSTEM_PROMPT.format(
+                        project_name=project_name,
+                        ai_context=ai_context or "(not yet generated)",
+                        project_tracker=tracker_text,
+                        reference_md=ref_text,
+                        arxiv_digests=digest_text,
+                        open_questions=questions_text,
+                    )
+                else:
+                    system = CHAT_SYSTEM_PROMPT.format(
+                        project_name=project_name,
+                        ai_context=ai_context or "(not yet generated)",
+                        project_tracker=tracker_text,
+                        reference_md=ref_text,
+                        arxiv_digests=digest_text,
+                        open_questions=questions_text,
+                    )
                 console.print("  [dim]Context refreshed.[/dim]")
                 continue
 
@@ -1498,10 +1715,77 @@ def chat(ctx, project_name, role):
                     console.print("  [yellow]Could not load content.[/yellow]")
                 continue
 
+            elif cmd == "/challenge":
+                history.append({
+                    "role": "user",
+                    "content": (
+                        "[SYSTEM: The researcher requests a critical challenge of their last statement. "
+                        "1) Identify the weakest assumption in what they just said. "
+                        "2) Present the strongest possible counter-argument with specific evidence. "
+                        "3) Ask a probing question that would test or falsify their claim. "
+                        "Reference papers using [[wikilinks]] where relevant.]"
+                    ),
+                })
+                generate_after_command = True
+
+            elif cmd == "/decompose":
+                topic = cmd_arg or "the current discussion topic"
+                history.append({
+                    "role": "user",
+                    "content": (
+                        f"[SYSTEM: Decompose '{topic}' into well-defined sub-problems. "
+                        "For each sub-problem: "
+                        "(a) state it precisely with formal notation if helpful, "
+                        "(b) identify what is known vs unknown, "
+                        "(c) suggest relevant papers from context, "
+                        "(d) estimate difficulty. "
+                        "Then recommend which sub-problem to tackle first and why.]"
+                    ),
+                })
+                generate_after_command = True
+
+            elif cmd == "/evidence":
+                if not cmd_arg:
+                    console.print("  [dim]Usage: /evidence <claim to check>[/dim]")
+                    continue
+                history.append({
+                    "role": "user",
+                    "content": (
+                        f"[SYSTEM: Search all loaded context (AI context, ArXiv digests, Reference.md) "
+                        f"for evidence about this claim: '{cmd_arg}'\n\n"
+                        "Report:\n"
+                        "**Supporting evidence**: Papers/notes that support this claim\n"
+                        "**Contradicting evidence**: Papers/notes that contradict or complicate it\n"
+                        "**Gaps**: What evidence would be needed but is missing?\n\n"
+                        "Reference specific papers using [[wikilinks]].]"
+                    ),
+                })
+                generate_after_command = True
+
+            elif cmd == "/idea":
+                history.append({
+                    "role": "user",
+                    "content": (
+                        "[SYSTEM: Based on this conversation and all loaded context, "
+                        "suggest 2-3 novel research ideas that emerge from the discussion.\n\n"
+                        "For each idea:\n"
+                        "1. **Core insight**: The key observation (1-2 sentences)\n"
+                        "2. **Why novel**: How it differs from existing work (cite specific papers)\n"
+                        "3. **Simplest validation**: The minimum experiment to test it\n"
+                        "4. **Risk**: What could make this not work\n\n"
+                        "Be specific and actionable. Reference papers using [[wikilinks]].]"
+                    ),
+                })
+                generate_after_command = True
+
             elif cmd == "/help":
                 console.print("  [dim]/add URL — fetch web page and add to conversation[/dim]")
                 console.print("  [dim]/add [[Paper]] — load a paper from vault Annotations[/dim]")
                 console.print("  [dim]/add filename.md — load a markdown file from vault[/dim]")
+                console.print("  [dim]/challenge        — critique your last statement[/dim]")
+                console.print("  [dim]/decompose [topic] — break into sub-problems[/dim]")
+                console.print("  [dim]/evidence <claim>  — search context for evidence[/dim]")
+                console.print("  [dim]/idea              — suggest novel research ideas[/dim]")
                 console.print("  [dim]/save    — save conversation to AI_Discussion/[/dim]")
                 console.print("  [dim]/role X  — switch LLM role (thinker, evaluator, etc.)[/dim]")
                 console.print("  [dim]/refresh — reload project context[/dim]")
@@ -1511,6 +1795,32 @@ def chat(ctx, project_name, role):
 
             else:
                 console.print(f"  [dim]Unknown command: {cmd}. Type /help[/dim]")
+                continue
+
+            # Commands that requested a response
+            if generate_after_command:
+                try:
+                    with Progress(
+                        SpinnerColumn(),
+                        TextColumn("[progress.description]{task.description}"),
+                        console=console,
+                        transient=True,
+                    ) as progress:
+                        progress.add_task("Thinking...", total=None)
+                        response = router.generate_chat(
+                            messages=history,
+                            role=current_role,
+                            system_prompt=system,
+                            max_tokens=4096,
+                        )
+                    history.append({"role": "assistant", "content": response.content})
+                    console.print(f"\n[bold blue]AI:[/bold blue]")
+                    from rich.markdown import Markdown
+                    console.print(Markdown(response.content))
+                    console.print()
+                except Exception as e:
+                    console.print(f"[red]Error: {e}[/red]")
+                    history.pop()
                 continue
 
         # Add to conversation history
@@ -1753,6 +2063,262 @@ def _add_vault_file(
 
 
 @cli.group()
+def vault():
+    """Obsidian vault operations (move, backlinks, orphans, stats)."""
+    pass
+
+
+@vault.command("setup")
+@click.pass_context
+def vault_setup(ctx):
+    """Detect and save vault name for obsidian-cli integration."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    if not ocli.cli_available:
+        console.print("[yellow]obsidian-cli not found.[/yellow]")
+        console.print("Install: [cyan]brew install Yakitrak/yakitrak/obsidian-cli[/cyan]")
+        console.print("Vault commands will still work with Python fallbacks.")
+
+    # Try to detect vault name from the vault path
+    vault_path = Path(cfg.vault_path)
+    suggested_name = vault_path.name
+
+    vault_name = click.prompt(
+        "Vault name (as registered in Obsidian)",
+        default=suggested_name,
+    )
+
+    cfg.vault_name = vault_name
+    config_path = Path(ctx.obj.get("config_path")) if ctx.obj.get("config_path") else None
+    save_config(cfg, config_path)
+    console.print(f"[green]Vault name saved:[/green] {vault_name}")
+
+
+@vault.command("move")
+@click.argument("source")
+@click.argument("dest")
+@click.pass_context
+def vault_move(ctx, source, dest):
+    """Move a note and update all wikilinks vault-wide."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    src_path = Path(cfg.vault_path) / source
+    if not src_path.exists():
+        console.print(f"[red]Source not found:[/red] {source}")
+        return
+
+    result = ocli.safe_move(source, dest)
+    if ocli.cli_available:
+        console.print(f"[green]Moved with wikilink updates:[/green] {source} -> {dest}")
+    else:
+        console.print(f"[yellow]Moved (no wikilink update — install obsidian-cli):[/yellow] {source} -> {dest}")
+
+
+@vault.command("batch-move")
+@click.argument("pattern")
+@click.argument("dest_folder")
+@click.option("--dry-run", is_flag=True, help="Preview moves without executing")
+@click.pass_context
+def vault_batch_move(ctx, pattern, dest_folder, dry_run):
+    """Bulk move notes matching a glob pattern."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    moves = ocli.batch_move(pattern, dest_folder, dry_run=dry_run)
+
+    if not moves:
+        console.print("[yellow]No files matched the pattern.[/yellow]")
+        return
+
+    table = Table(title="Batch Move" + (" (dry run)" if dry_run else ""))
+    table.add_column("Source", style="cyan")
+    table.add_column("Destination", style="green")
+    for src, dest in moves:
+        table.add_row(
+            str(src.relative_to(Path(cfg.vault_path))),
+            str(dest.relative_to(Path(cfg.vault_path))) if not dry_run else str(dest),
+        )
+    console.print(table)
+
+    if dry_run:
+        console.print(f"\n[dim]{len(moves)} files would be moved. Remove --dry-run to execute.[/dim]")
+    else:
+        console.print(f"\n[green]{len(moves)} files moved.[/green]")
+
+
+@vault.command("backlinks")
+@click.argument("note")
+@click.pass_context
+def vault_backlinks(ctx, note):
+    """Find all notes that link to a given note."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    backlinks = ocli.find_backlinks(note)
+
+    if not backlinks:
+        console.print(f"[yellow]No backlinks found for:[/yellow] {note}")
+        return
+
+    console.print(f"[bold]Backlinks to [[{note}]]:[/bold] ({len(backlinks)} notes)\n")
+    for bl in backlinks:
+        console.print(f"  {bl}")
+
+
+@vault.command("orphans")
+@click.option("-p", "--project", "project_name", default=None, help="Scope to a project")
+@click.option("--folder", default=None, help="Scope to a specific folder path")
+@click.pass_context
+def vault_orphans(ctx, project_name, folder):
+    """Find orphan notes (not linked from anywhere)."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    scope = None
+    if project_name:
+        scope = Path("Project") / project_name
+    elif folder:
+        scope = Path(folder)
+
+    orphans = ocli.find_orphans(scope)
+
+    if not orphans:
+        scope_label = str(scope) if scope else "vault"
+        console.print(f"[green]No orphan notes found in {scope_label}.[/green]")
+        return
+
+    console.print(f"[bold]Orphan notes[/bold] ({len(orphans)}):\n")
+    for o in orphans:
+        console.print(f"  {o}")
+
+
+@vault.command("stats")
+@click.pass_context
+def vault_stats(ctx):
+    """Show note counts per top-level folder."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    stats = ocli.vault_stats()
+
+    table = Table(title="Vault Statistics")
+    table.add_column("Folder", style="cyan")
+    table.add_column("Notes", style="white", justify="right")
+
+    total = stats.pop("_total", 0)
+    for folder, count in sorted(stats.items()):
+        table.add_row(folder, str(count))
+    table.add_row("[bold]Total[/bold]", f"[bold]{total}[/bold]")
+
+    console.print(table)
+    if not _get_obsidian_cli(cfg).cli_available:
+        console.print("[dim]Tip: install obsidian-cli for move/open features: brew install Yakitrak/yakitrak/obsidian-cli[/dim]")
+
+
+@vault.command("open")
+@click.argument("note")
+@click.option("-s", "--section", default=None, help="Jump to a specific section heading")
+@click.pass_context
+def vault_open(ctx, note, section):
+    """Open a note in the Obsidian app."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    success = ocli.open_note(note, section)
+    if success:
+        console.print(f"[green]Opening:[/green] {note}" + (f" #{section}" if section else ""))
+    else:
+        console.print("[red]Failed to open note. Is Obsidian running?[/red]")
+
+
+@vault.command("index")
+@click.option("--force", is_flag=True, help="Force re-embed all files")
+@click.pass_context
+def vault_index(ctx, force):
+    """Index vault with qmd for semantic search."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    if not ocli.qmd_available:
+        console.print("[yellow]qmd not found.[/yellow]")
+        console.print("Install: [cyan]bun install -g https://github.com/tobi/qmd[/cyan]")
+        return
+
+    collection_name = cfg.vault_name or Path(cfg.vault_path).name
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+        transient=True,
+    ) as progress:
+        progress.add_task(f"Indexing vault as '{collection_name}'...", total=None)
+        success = ocli.qmd_index(force=force)
+
+    if success:
+        console.print(f"[green]Vault indexed successfully.[/green] Collection: {collection_name}")
+        if force:
+            console.print("[dim]All embeddings regenerated (--force).[/dim]")
+    else:
+        console.print("[red]Indexing failed. Check logs for details.[/red]")
+
+
+@vault.command("search")
+@click.argument("query")
+@click.option("--mode", type=click.Choice(["keyword", "semantic", "hybrid"]), default="hybrid", help="Search mode")
+@click.option("-n", "--num-results", default=10, type=int, help="Number of results")
+@click.option("-c", "--collection", default=None, help="Collection name override")
+@click.pass_context
+def vault_search(ctx, query, mode, num_results, collection):
+    """Semantic search across vault notes using qmd."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    ocli = _get_obsidian_cli(cfg)
+
+    if ocli.qmd_available:
+        results = ocli.semantic_search(query, mode=mode, n=num_results, collection=collection)
+
+        if not results:
+            console.print(f"[yellow]No results for:[/yellow] {query}")
+            console.print("[dim]Try 'vault index' first if you haven't indexed yet.[/dim]")
+            return
+
+        table = Table(title=f"Search: '{query}' ({mode} mode)")
+        table.add_column("Path", style="cyan", max_width=50)
+        table.add_column("Score", style="white", justify="right", width=8)
+        table.add_column("Snippet", style="dim", max_width=60)
+
+        for item in results:
+            path = item.get("path", "")
+            try:
+                path = str(Path(path).relative_to(Path(cfg.vault_path)))
+            except ValueError:
+                pass
+            score = item.get("score", item.get("rank", ""))
+            snippet = item.get("snippet", item.get("content", ""))
+            if isinstance(snippet, str):
+                snippet = snippet[:100].replace("\n", " ").strip()
+            else:
+                snippet = ""
+            table.add_row(path, str(score), snippet)
+
+        console.print(table)
+    else:
+        # Fallback to grep search
+        console.print("[dim]qmd not available, using text search. Install qmd for semantic search:[/dim]")
+        console.print("[dim]  bun install -g https://github.com/tobi/qmd[/dim]\n")
+
+        results = ocli.search_notes(query)
+        if not results:
+            console.print(f"[yellow]No results for:[/yellow] {query}")
+            return
+
+        for path, line in results[:num_results]:
+            console.print(f"  [cyan]{path}[/cyan]")
+            console.print(f"    {line[:100]}")
+
+
+@cli.group()
 def memory():
     """AI memory and context commands."""
     pass
@@ -1842,6 +2408,502 @@ def memory_update(ctx, project_name):
             router=router,
         )
         console.print(f"\n[green]Global context updated:[/green] {global_path}")
+
+
+@cli.group()
+def questions():
+    """Research question tracking."""
+    pass
+
+
+@questions.command("show")
+@click.option("-p", "--project", "project_name", default=None, help="Project name (or all)")
+@click.pass_context
+def questions_show(ctx, project_name):
+    """Show all research questions with status."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+    reader = _get_vault_reader(cfg)
+
+    from ai_secretary.analysis.questions import parse_questions_file
+
+    if project_name:
+        projects = [project_name]
+    else:
+        projects = reader.discover_projects()
+
+    found_any = False
+    for pname in projects:
+        project_path = vault_path / "Project" / pname
+        questions_path = project_path / cfg.output.questions_file
+        if not questions_path.exists():
+            continue
+
+        qs = parse_questions_file(questions_path)
+        if not qs:
+            continue
+
+        found_any = True
+        table = Table(title=f"Questions — {pname}", show_lines=True)
+        table.add_column("Status", width=8)
+        table.add_column("Question")
+        table.add_column("Source", width=20)
+        table.add_column("Tags", width=15)
+
+        for q in qs:
+            status_icon = {"open": "[ ]", "partial": "[~]", "answered": "[x]"}.get(q.status, "?")
+            style = {"open": "", "partial": "yellow", "answered": "green"}.get(q.status, "")
+            table.add_row(
+                f"[{style}]{status_icon}[/{style}]" if style else status_icon,
+                q.text[:80] + ("..." if len(q.text) > 80 else ""),
+                q.source or "-",
+                ", ".join(q.tags) if q.tags else "-",
+            )
+        console.print(table)
+
+    if not found_any:
+        console.print("[dim]No questions found. Run 'ai-secretary questions extract' first.[/dim]")
+
+
+@questions.command("extract")
+@click.option("-p", "--project", "project_name", default=None, help="Project name (or all)")
+@click.pass_context
+def questions_extract(ctx, project_name):
+    """Auto-extract research questions from Idea.md and AI_Analysis."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+    reader = _get_vault_reader(cfg)
+
+    from ai_secretary.analysis.questions import (
+        extract_questions_from_project,
+        parse_questions_file,
+        write_questions_file,
+    )
+
+    if project_name:
+        projects = [project_name]
+    else:
+        projects = reader.discover_projects()
+
+    for pname in projects:
+        project_path = vault_path / "Project" / pname
+        if not project_path.exists():
+            console.print(f"[red]Project not found: {pname}[/red]")
+            continue
+
+        # Extract new questions
+        new_qs = extract_questions_from_project(project_path, cfg.output.analysis_folder)
+
+        # Load existing questions
+        questions_path = project_path / cfg.output.questions_file
+        existing_qs = parse_questions_file(questions_path) if questions_path.exists() else []
+        existing_texts = {q.text.lower()[:60] for q in existing_qs}
+
+        # Filter truly new questions
+        added = []
+        for q in new_qs:
+            if q.text.lower()[:60] not in existing_texts:
+                added.append(q)
+
+        if added:
+            merged = existing_qs + added
+            write_questions_file(project_path, merged, pname, cfg.output.questions_file)
+            console.print(f"[green]{pname}:[/green] Extracted {len(added)} new questions (total: {len(merged)})")
+            for q in added:
+                console.print(f"  [dim]+ {q.text[:80]}[/dim]")
+        else:
+            console.print(f"[dim]{pname}: No new questions found.[/dim]")
+
+
+@questions.command("add")
+@click.option("-p", "--project", "project_name", required=True, help="Project name")
+@click.argument("question_text")
+@click.pass_context
+def questions_add(ctx, project_name, question_text):
+    """Manually add a research question."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+
+    from ai_secretary.analysis.questions import (
+        parse_questions_file,
+        write_questions_file,
+    )
+    from ai_secretary.vault.models import ResearchQuestion
+
+    project_path = vault_path / "Project" / project_name
+    if not project_path.exists():
+        console.print(f"[red]Project not found: {project_name}[/red]")
+        return
+
+    questions_path = project_path / cfg.output.questions_file
+    existing = parse_questions_file(questions_path) if questions_path.exists() else []
+
+    new_q = ResearchQuestion(
+        text=question_text,
+        source="manual",
+        source_date=datetime.now().strftime("%Y-%m-%d"),
+    )
+    existing.append(new_q)
+    write_questions_file(project_path, existing, project_name, cfg.output.questions_file)
+    console.print(f"[green]Added question to {project_name}:[/green] {question_text}")
+
+
+@questions.command("check")
+@click.option("-p", "--project", "project_name", default=None, help="Project name (or all)")
+@click.pass_context
+def questions_check(ctx, project_name):
+    """Check open questions against recent papers."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+    reader = _get_vault_reader(cfg)
+    router = _get_router(cfg)
+
+    from ai_secretary.analysis.questions import (
+        parse_questions_file,
+        check_questions_against_papers,
+    )
+    from ai_secretary.analysis.prompts import QUESTION_CHECK_PROMPT
+
+    if project_name:
+        projects = [project_name]
+    else:
+        projects = reader.discover_projects()
+
+    for pname in projects:
+        project_path = vault_path / "Project" / pname
+        questions_path = project_path / cfg.output.questions_file
+        if not questions_path.exists():
+            continue
+
+        qs = parse_questions_file(questions_path)
+        open_qs = [q for q in qs if q.status == "open"]
+        if not open_qs:
+            continue
+
+        # Load recent digests
+        digest_text = _load_recent_digests(project_path, cfg.output.arxiv_digest_folder, max_files=5)
+        if not digest_text or "no digests" in digest_text.lower():
+            console.print(f"[dim]{pname}: No recent digests to check against.[/dim]")
+            continue
+
+        console.print(f"\n[bold]{pname}:[/bold] Checking {len(open_qs)} open questions...")
+        matches = check_questions_against_papers(
+            open_qs, digest_text, router, QUESTION_CHECK_PROMPT
+        )
+
+        if matches:
+            console.print(f"  [bold yellow]Papers may address your questions:[/bold yellow]")
+            for q, evidence in matches:
+                console.print(f"    Q: {q.text[:70]}...")
+                console.print(f"    [green]→ {evidence}[/green]")
+        else:
+            console.print(f"  [dim]No matches found in recent papers.[/dim]")
+
+
+def _update_idea_status(idea_path: Path, new_status: str) -> None:
+    """Update the status field in an idea note's frontmatter."""
+    text = idea_path.read_text(encoding="utf-8")
+    # Simple regex replacement in frontmatter
+    import re
+    new_text = re.sub(
+        r"^(status:\s*)(\S+)",
+        rf"\g<1>{new_status}",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    idea_path.write_text(new_text, encoding="utf-8")
+
+
+@cli.group()
+def idea():
+    """Idea management — create, develop, and promote research ideas."""
+    pass
+
+
+@idea.command("list")
+@click.pass_context
+def idea_list(ctx):
+    """List all ideas in potential/ with status."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+    idea_names = reader.discover_ideas(cfg.output.idea_potential_folder)
+
+    if not idea_names:
+        console.print("[dim]No ideas found. Use 'ai-secretary idea new <name>' to create one.[/dim]")
+        return
+
+    table = Table(title="Research Ideas", show_lines=True)
+    table.add_column("Name", style="bold")
+    table.add_column("Status")
+    table.add_column("Date")
+    table.add_column("Tags")
+    table.add_column("Related Interests")
+
+    for name in idea_names:
+        try:
+            note = reader.read_idea_note(name, cfg.output.idea_potential_folder)
+            status_style = {
+                "raw": "dim",
+                "developing": "yellow",
+                "ready": "green",
+                "promoted": "blue",
+            }.get(note.status, "")
+            table.add_row(
+                name,
+                f"[{status_style}]{note.status}[/{status_style}]",
+                note.date or "-",
+                ", ".join(note.tags) if note.tags else "-",
+                ", ".join(note.related_interests) if note.related_interests else "-",
+            )
+        except Exception as e:
+            table.add_row(name, f"[red]error: {e}[/red]", "-", "-", "-")
+
+    console.print(table)
+
+
+@idea.command("new")
+@click.argument("name")
+@click.pass_context
+def idea_new(ctx, name):
+    """Create a new idea note from template."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+
+    try:
+        from ai_secretary.vault.writer import write_idea_template, write_idea_note
+        write_idea_template(vault_path, cfg.output.template_folder)
+        path = write_idea_note(vault_path, name, cfg.output.idea_potential_folder)
+        console.print(f"[green]Created idea note:[/green] {path}")
+        console.print(f"[dim]Template also saved to: {vault_path / cfg.output.template_folder / 'Idea Note.md'}[/dim]")
+    except FileExistsError:
+        console.print(f"[red]Idea '{name}' already exists.[/red]")
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+
+
+@idea.command("develop")
+@click.argument("name")
+@click.option("--role", default="thinker", help="LLM role to use")
+@click.pass_context
+def idea_develop(ctx, name, role):
+    """Launch an adversarial chat session to develop an idea."""
+    from rich.markdown import Markdown
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+    reader = _get_vault_reader(cfg)
+    router = _get_router(cfg)
+
+    # Read idea note
+    try:
+        idea_note = reader.read_idea_note(name, cfg.output.idea_potential_folder)
+    except FileNotFoundError:
+        console.print(f"[red]Idea '{name}' not found in potential/[/red]")
+        return
+
+    # Update status to developing
+    if idea_note.status == "raw":
+        _update_idea_status(idea_note.path, "developing")
+
+    # Gather context from ALL interest folders
+    idea_base = vault_path / "Project" / "idea"
+    all_digests = []
+    if idea_base.exists():
+        for interest_dir in sorted(idea_base.iterdir()):
+            if interest_dir.is_dir() and interest_dir.name != "potential":
+                digest_dir = interest_dir / cfg.output.arxiv_digest_folder
+                if digest_dir.exists():
+                    digest_text = _load_recent_digests(interest_dir, cfg.output.arxiv_digest_folder, max_files=3)
+                    if digest_text and "no digests" not in digest_text.lower():
+                        all_digests.append(f"### {interest_dir.name}\n{digest_text}")
+
+    interest_digests = "\n\n".join(all_digests) if all_digests else "(no interest digests available)"
+
+    # Gather annotations matched by idea keywords
+    keywords = list(set((idea_note.tags or []) + (idea_note.related_interests or [])))
+    annotation_text = ""
+    if keywords:
+        anns = _find_relevant_annotations(vault_path, keywords, name)
+        if anns:
+            ann_lines = []
+            for a in anns[:15]:
+                ann_lines.append(f"- **{a['title']}** ({a.get('year', '?')})")
+                if a.get('summary'):
+                    ann_lines.append(f"  {a['summary'][:200]}")
+            annotation_text = "\n".join(ann_lines)
+
+    if not annotation_text:
+        annotation_text = "(no matching annotations)"
+
+    # Extract research questions from the idea note itself
+    idea_questions_text = ""
+    try:
+        from ai_secretary.analysis.questions import extract_questions_from_text
+        idea_qs = extract_questions_from_text(idea_note.raw_content, source=name)
+        if idea_qs:
+            idea_questions_text = "\n".join(f"- {q.text}" for q in idea_qs[:10])
+    except Exception:
+        pass
+    if not idea_questions_text:
+        idea_questions_text = "(no questions extracted yet — discuss to surface them)"
+
+    # Build system prompt
+    system = IDEA_DEVELOP_SYSTEM_PROMPT.format(
+        idea_content=idea_note.raw_content,
+        interest_digests=interest_digests,
+        annotations=annotation_text,
+        open_questions=idea_questions_text,
+    )
+
+    console.print(f"\n[bold cyan]Idea Development Session: {name}[/bold cyan]")
+    console.print(f"[dim]Status: {idea_note.status} | Tags: {', '.join(idea_note.tags) if idea_note.tags else 'none'}[/dim]")
+    console.print("[dim]Commands: /promote, /save, /refresh, /clear, /help, /exit[/dim]\n")
+
+    history = []
+
+    while True:
+        try:
+            user_input = console.input("[bold green]You:[/bold green] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print("\n[dim]Session ended.[/dim]")
+            break
+
+        if not user_input:
+            continue
+
+        cmd = user_input.split()[0].lower() if user_input.startswith("/") else ""
+        cmd_arg = user_input[len(cmd):].strip() if cmd else ""
+
+        if cmd == "/exit":
+            console.print("[dim]Session ended.[/dim]")
+            break
+        elif cmd == "/clear":
+            history.clear()
+            console.print("[dim]Conversation cleared.[/dim]")
+            continue
+        elif cmd == "/help":
+            console.print("  [dim]/promote  — promote this idea to a full project[/dim]")
+            console.print("  [dim]/save     — save conversation[/dim]")
+            console.print("  [dim]/refresh  — reload idea context[/dim]")
+            console.print("  [dim]/clear    — clear conversation[/dim]")
+            console.print("  [dim]/exit     — end session[/dim]")
+            continue
+        elif cmd == "/promote":
+            project_name = cmd_arg or console.input("[bold]Project name: [/bold]").strip()
+            if not project_name:
+                console.print("[red]Project name required.[/red]")
+                continue
+            try:
+                from ai_secretary.vault.writer import write_promoted_project
+                # Gather discussion content
+                disc = "\n\n".join(
+                    f"**{m['role'].title()}**: {m['content']}" for m in history
+                )
+                project_dir = write_promoted_project(
+                    vault_path, project_name,
+                    idea_content=idea_note.raw_content,
+                    discussion_content=disc,
+                )
+                _update_idea_status(idea_note.path, "promoted")
+                console.print(f"[green]Project created at: {project_dir}[/green]")
+                console.print("[dim]Add keywords via 'ai-secretary config sync' or edit config.yaml[/dim]")
+            except FileExistsError:
+                console.print(f"[red]Project '{project_name}' already exists.[/red]")
+            continue
+        elif cmd == "/save":
+            # Save discussion
+            disc_dir = vault_path / "Project" / "idea" / "potential" / cfg.output.discussion_folder
+            disc_dir.mkdir(parents=True, exist_ok=True)
+            from datetime import datetime
+            timestamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+            save_path = disc_dir / f"{name}_{timestamp}.md"
+            lines_out = [f"# Idea Discussion: {name}\n\n"]
+            for m in history:
+                role_label = "You" if m["role"] == "user" else "AI"
+                lines_out.append(f"**{role_label}**: {m['content']}\n\n")
+            save_path.write_text("".join(lines_out), encoding="utf-8")
+            console.print(f"[green]Saved to: {save_path}[/green]")
+            continue
+        elif cmd == "/refresh":
+            try:
+                idea_note = reader.read_idea_note(name, cfg.output.idea_potential_folder)
+                # Re-extract questions
+                idea_questions_text = ""
+                try:
+                    from ai_secretary.analysis.questions import extract_questions_from_text
+                    idea_qs = extract_questions_from_text(idea_note.raw_content, source=name)
+                    if idea_qs:
+                        idea_questions_text = "\n".join(f"- {q.text}" for q in idea_qs[:10])
+                except Exception:
+                    pass
+                if not idea_questions_text:
+                    idea_questions_text = "(no questions extracted yet — discuss to surface them)"
+                system = IDEA_DEVELOP_SYSTEM_PROMPT.format(
+                    idea_content=idea_note.raw_content,
+                    interest_digests=interest_digests,
+                    annotations=annotation_text,
+                    open_questions=idea_questions_text,
+                )
+                console.print("[dim]Context refreshed.[/dim]")
+            except Exception as e:
+                console.print(f"[red]Refresh failed: {e}[/red]")
+            continue
+
+        # Regular message
+        history.append({"role": "user", "content": user_input})
+
+        try:
+            response = router.generate_chat(
+                messages=history,
+                role=role,
+                system_prompt=system,
+                max_tokens=4096,
+            )
+            history.append({"role": "assistant", "content": response.content})
+            console.print(f"\n[bold blue]AI:[/bold blue]")
+            console.print(Markdown(response.content))
+            console.print()
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+            history.pop()  # Remove failed user message
+
+
+@idea.command("promote")
+@click.argument("name")
+@click.option("-n", "--project-name", required=True, help="Name for the new project")
+@click.pass_context
+def idea_promote(ctx, name, project_name):
+    """Graduate an idea to a full project folder."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+    reader = _get_vault_reader(cfg)
+
+    try:
+        idea_note = reader.read_idea_note(name, cfg.output.idea_potential_folder)
+    except FileNotFoundError:
+        console.print(f"[red]Idea '{name}' not found.[/red]")
+        return
+
+    try:
+        from ai_secretary.vault.writer import write_promoted_project
+        project_dir = write_promoted_project(
+            vault_path, project_name,
+            idea_content=idea_note.raw_content,
+        )
+        _update_idea_status(idea_note.path, "promoted")
+        console.print(f"[green]Project created at: {project_dir}[/green]")
+        console.print(f"[dim]Files: Idea.md, Reference.md, Progression.md, TODO.md, Project Tracker.md[/dim]")
+        console.print(f"[dim]Folders: Reference/, ArXiv_Digest/, AI_Analysis/[/dim]")
+        console.print(f"\n[yellow]Next steps:[/yellow]")
+        console.print(f"  1. Add keywords: edit ~/.ai-secretary/config.yaml")
+        console.print(f"  2. Or run: ai-secretary config sync")
+        console.print(f"  3. Search papers: ai-secretary papers search -p '{project_name}'")
+    except FileExistsError:
+        console.print(f"[red]Project '{project_name}' already exists.[/red]")
+    except Exception as e:
+        console.print(f"[red]Error: {e}[/red]")
+
 
 
 if __name__ == "__main__":

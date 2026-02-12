@@ -48,6 +48,27 @@ def extract_todos(text: str) -> list[str]:
     return todos
 
 
+def _parse_idea_sections(body: str) -> dict[str, str]:
+    """Parse markdown sections from an idea note body."""
+    sections = {}
+    current_heading = ""
+    current_lines = []
+    for line in body.splitlines():
+        if line.startswith("## "):
+            if current_heading:
+                sections[current_heading] = "\n".join(current_lines).strip()
+            current_heading = line[3:].strip()
+            current_lines = []
+        elif line.startswith("# "):
+            # Skip the title heading
+            continue
+        else:
+            current_lines.append(line)
+    if current_heading:
+        sections[current_heading] = "\n".join(current_lines).strip()
+    return sections
+
+
 class VaultReader:
     """Reads and parses an Obsidian vault structure."""
 
@@ -171,3 +192,47 @@ class VaultReader:
             for ann in annotations:
                 titles.add(ann.title.lower())
         return titles
+
+    def discover_ideas(self, potential_folder: str = "idea/potential") -> list[str]:
+        """Find all idea notes in Project/idea/potential/."""
+        potential_root = self.vault_path / "Project" / potential_folder
+        if not potential_root.exists():
+            return []
+        return sorted([
+            f.stem for f in potential_root.glob("*.md")
+            if not f.name.startswith(".")
+        ])
+
+    def read_idea_note(self, idea_name: str, potential_folder: str = "idea/potential"):
+        """Read a single idea note from potential/."""
+        from ai_secretary.vault.models import IdeaNote
+
+        idea_path = self.vault_path / "Project" / potential_folder / f"{idea_name}.md"
+        if not idea_path.exists():
+            raise FileNotFoundError(f"Idea note not found: {idea_path}")
+
+        text = idea_path.read_text(encoding="utf-8")
+        meta, body = parse_frontmatter(text)
+        sections = _parse_idea_sections(body)
+
+        # Extract open questions from the "Open Questions" section
+        oq_text = sections.get("Open Questions", "")
+        open_questions = []
+        for line in oq_text.splitlines():
+            stripped = line.strip().lstrip("-* ")
+            if stripped and not stripped.startswith("#"):
+                open_questions.append(stripped)
+
+        return IdeaNote(
+            name=idea_name,
+            path=idea_path,
+            status=meta.get("status", "raw"),
+            tags=meta.get("tags", []) or [],
+            related_interests=meta.get("related_interests", []) or [],
+            core_intuition=sections.get("Core Intuition", ""),
+            problem=sections.get("Problem", ""),
+            approach_sketch=sections.get("Approach Sketch", ""),
+            open_questions=open_questions,
+            raw_content=body,
+            date=str(meta.get("date", "")),
+        )
