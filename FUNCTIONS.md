@@ -193,9 +193,9 @@ Deep literature search combining vault annotations with ArXiv/Scholar search.
 
 #### `analyze [-p PROJECT] [--deep] [--tough]`
 
-8-step AI analysis pipeline for comprehensive research evaluation.
+8-step AI analysis pipeline for comprehensive research evaluation. `--deep` extends to up to 12 steps with iterative evidence-backed verification.
 
-**Pipeline Steps**:
+**Pipeline Steps (Standard — 8 steps)**:
 
 | Step | Role | What it does |
 |------|------|-------------|
@@ -208,22 +208,37 @@ Deep literature search combining vault annotations with ArXiv/Scholar search.
 | 7. Experiment Design | evaluator | Feasibility, baselines, metrics, expected results |
 | 8. Suggestions | thinker | Concrete next steps, guidance on open questions |
 
-**Context Sources** (auto-loaded):
-- Project files (Idea.md prioritized with full content)
-- Project Tracker.md (with resolved wikilinks)
-- ArXiv digests (last 5)
-- AI_Context.md (comprehensive project summary)
-- Previous analyses (last 2-3, full text + evolution summary)
-- Reference.md (paper organization)
-- Open questions from Questions.md
-- Related vault annotations matching project keywords
+**Additional Deep Mode Steps (up to 4 extra)**:
 
-**Output**: `AI_Analysis/YYYY-MM-DD.md` with all 8 steps + evolution tracking section
+After step 4, `--deep` activates an iterative generate-verify-revise loop:
+
+| Step | Role | What it does |
+|------|------|-------------|
+| 4b. Evidence Gathering | evaluator | Vault search via qmd, smart triage (vault-only vs ArXiv), conditional ArXiv search + full PDF download |
+| 4c. Verification | evaluator | Scores formulation on 5-criterion rubric (math rigor, novelty, feasibility, evidence support, gap coverage). Verdict: PASS or REVISE |
+| 4d. Round 2 Formulation | thinker | **Conditional (REVISE only)**: Re-formulates incorporating evidence + verification feedback |
+| 4e. Round 2 Verification | evaluator | **Conditional (REVISE only)**: Light re-check of revised formulation |
+
+Steps 5-8 then use the improved formulation + evidence dossier as additional context.
+
+**Evidence Triage Logic**: The evaluator decides whether existing vault evidence is sufficient or if new ArXiv papers are needed. If ArXiv is searched, the top 3 papers are downloaded as full PDFs and included in the evidence dossier. All vault references use `[[wikilink]]` format for Obsidian clickability.
+
+**Context Sources** (auto-loaded):
+- 1. AI_Context.md (comprehensive project summary)
+- 2. Project Tracker.md (with resolved wikilinks)
+- ArXiv digests (last 5)
+- Previous analyses (last 2-3, full text + evolution summary)
+- 3. Reference.md (full content, no wikilink resolution)
+- Open questions from 4. Questions.md
+- Related vault annotations (via qmd semantic search with fallback to keyword matching)
+
+**Output**: `AI_Analysis/YYYY-MM-DD.md` — standard mode has 8 sections; deep mode adds Evidence Dossier, Verification (Round 1), and conditionally Round 2 formulation + verification sections
 
 **Flags**:
 - `-p PROJECT` — Analyze specific project (default: all projects)
-- `--deep` — More mathematical rigor: convergence proofs, theoretical analysis, formal guarantees
+- `--deep` — Iterative analysis with evidence gathering, rubric-based verification, and conditional Round 2 re-formulation (up to 12 steps)
 - `--tough` — NeurIPS/ICML harsh reviewer persona for critique step (brutal honesty)
+- `--deep --tough` — Combines both: iterative evidence-backed analysis with harsh critique
 
 ### Chat
 
@@ -232,11 +247,20 @@ Deep literature search combining vault annotations with ArXiv/Scholar search.
 Interactive research discussion with full project context.
 
 **Context Loaded**:
-- AI_Context.md (comprehensive project summary)
-- Project Tracker.md (with resolved wikilinks)
-- Reference.md (up to 3000 chars)
+- 1. AI_Context.md (comprehensive project summary)
+- 2. Project Tracker.md (with resolved wikilinks)
+- 3. Reference.md (full content, no wikilink resolution)
 - ArXiv digests (last 5 files)
-- Open questions from Questions.md
+- Open questions from 4. Questions.md
+
+**AI Vault Access**:
+
+The AI can request additional context on-demand by placing tags at the end of responses:
+- `<<LOOKUP: Paper Name>>` — loads full content from Reference/ or Annotations/
+- `<<SEARCH: query>>` — performs qmd semantic search across entire vault
+- `<<ARXIV: search query>>` — searches ArXiv for recent papers (top 5, relevance-sorted, 3-year window). Use for topics not covered in the vault or to verify claims against current literature. No LLM scoring overhead.
+
+System fetches content and includes in next conversation turn. Researcher can still manually use `/add [[Paper]]`.
 
 **Chat Commands**:
 
@@ -276,11 +300,11 @@ Displays persistent AI context summary:
 
 #### `memory update [-p PROJECT]`
 
-Regenerates `AI_Context.md` from project files.
+Regenerates `1. AI_Context.md` from project files.
 
 **Process**:
-1. Reads **full** Idea.md and Progression.md (no truncation, highest priority)
-2. Reads other project files (Experiment.md, TODO.md, etc.) with 1500 char limit each
+1. Reads **full** `0. Idea.md` and all notes in `Progression/` folder (no truncation, highest priority)
+2. Reads other project files (Experiment.md, 5. TODO.md, etc.) with 1500 char limit each
 3. Total context budget: 15,000 chars
 4. Uses `thinker` role (GPT-4o) for high-quality summarization
 5. Generates ~1500 word summary covering:
@@ -291,7 +315,7 @@ Regenerates `AI_Context.md` from project files.
    - Related work and positioning
    - Evolution over time
 
-**Output**: `AI_Context.md` (comprehensive project summary)
+**Output**: `1. AI_Context.md` (comprehensive project summary)
 
 **Flags**:
 - `-p PROJECT` — Update specific project (default: all projects)
@@ -333,6 +357,8 @@ Adversarial chat session for stress-testing an idea.
 - Matched vault annotations (by idea keywords)
 - Extracted questions related to the idea
 
+**AI Vault Access**: Same as `chat` — AI can use `<<LOOKUP: Paper>>`, `<<SEARCH: query>>`, and `<<ARXIV: query>>` tags for on-demand context.
+
 **Chat Commands**:
 - `/promote` — Shortcut to promote idea to project
 - `/save` — Save conversation to idea folder
@@ -351,11 +377,14 @@ Promotes idea to full project structure.
 
 **Creates**:
 - `Project/{PROJECT}/` folder
-- `Idea.md` (seeded from idea note)
-- `Progression.md` (empty)
-- `Reference.md` (empty)
-- `TODO.md` (empty)
-- `Project Tracker.md` (from template)
+- `0. Idea.md` (seeded from idea note)
+- `1. AI_Context.md` (empty, generated by `memory update`)
+- `2. Project Tracker.md` (from template)
+- `3. Reference.md` (empty)
+- `4. Questions.md` (empty)
+- `5. TODO.md` (empty)
+- `Progression/` folder (for daily progression notes)
+- `Info/` folder (for miscellaneous files)
 - Output folders: `Reference/`, `ArXiv_Digest/`, `AI_Analysis/`, `AI_Discussion/`
 
 **Next Step**: Run `ai-secretary config sync` to register project in config.
@@ -385,7 +414,7 @@ Displays table with status indicators:
 #### `questions extract [-p PROJECT]`
 
 Auto-extracts research questions from:
-- Idea.md (questions in bullet points or dedicated sections)
+- 0. Idea.md (questions in bullet points or dedicated sections, with fallback to legacy Idea.md)
 - AI_Analysis files (open questions, future work sections)
 
 **Filtering**:
@@ -494,7 +523,7 @@ Search vault with various modes:
 
 ## Project Tracker
 
-The `Project Tracker.md` file is a manually-maintained note that provides rich context about current research state.
+The `2. Project Tracker.md` file is a manually-maintained note that provides rich context about current research state.
 
 **Created by**: `idea promote` (automatically) or manually from `Template/Project Tracker.md` template.
 
@@ -568,12 +597,15 @@ All output uses Obsidian-compatible markdown with YAML frontmatter, `[[wikilinks
 |------|----------|-------------|--------|
 | Paper reference | `Reference/<paper>.md` | `papers search`, `papers reference` | 3 bullet points (What/How/Relevance) |
 | ArXiv digest | `ArXiv_Digest/YYYY-MM-DD.md` | `papers search`, `papers interests` | Highly Relevant (>=7) + Related (5-6) sections |
-| Analysis report | `AI_Analysis/YYYY-MM-DD.md` | `analyze` | 8-step pipeline + evolution tracking |
-| AI context | `AI_Context.md` | `memory update` | ~1500 word project summary |
+| Analysis report | `AI_Analysis/YYYY-MM-DD.md` | `analyze` | 8-12 step pipeline + evolution tracking |
+| AI context | `1. AI_Context.md` | `memory update` | ~1500 word project summary |
 | Chat transcript | `AI_Discussion/YYYY-MM-DD_HHMM.md` | `chat` → `/save` | Conversation with context metadata |
-| Research questions | `Questions.md` | `questions extract` | Table with status + source |
-| Project tracker | `Project Tracker.md` | `idea promote` (or manual) | Structured status note |
-| Organized references | `Reference.md` | `papers reference` | Categorized paper list with `[[wikilinks]]` |
+| Research questions | `4. Questions.md` | `questions extract` | Table with status + source |
+| Project tracker | `2. Project Tracker.md` | `idea promote` (or manual) | Structured status note |
+| Organized references | `3. Reference.md` | `papers reference` | Categorized paper list with `[[wikilinks]]` |
+| Idea file | `0. Idea.md` | Manual or `idea promote` | Research ideas and motivation |
+| TODO list | `5. TODO.md` | Manual | Task tracking |
+| Progression notes | `Progression/*.md` | Manual | Daily progress logs |
 
 ### Obsidian Markdown Features
 
@@ -753,12 +785,19 @@ interests:
 #### Output Folders
 ```yaml
 output:
-  digest_folder: "ArXiv_Digest"
+  arxiv_digest_folder: "ArXiv_Digest"
   analysis_folder: "AI_Analysis"
-  context_file: "AI_Context.md"
+  context_file: "1. AI_Context.md"
+  questions_file: "4. Questions.md"
+  idea_potential_folder: "idea/potential"
   discussion_folder: "AI_Discussion"
-  questions_file: "Questions.md"
-  tracker_file: "Project Tracker.md"
+  template_folder: "Template"
+  tracker_file: "2. Project Tracker.md"
+  idea_file: "0. Idea.md"
+  reference_file: "3. Reference.md"
+  todo_file: "5. TODO.md"
+  progression_folder: "Progression"
+  info_folder: "Info"
 ```
 
 ### Auto-Discovery
@@ -883,10 +922,12 @@ All paper summaries follow 3-bullet-point structure:
 ### For Analysis
 
 1. Run `analyze` regularly (weekly for active projects)
-2. Use `--deep` when formulating mathematical framework
-3. Use `--tough` when preparing for paper submission
-4. Review evolution tracking section to see long-term progress
-5. Address suggestions in next iteration — track in Project Tracker
+2. Use `--deep` for iterative evidence-backed verification — best for solidifying formulations
+3. Use `--tough` when preparing for paper submission (harsh reviewer)
+4. Use `--deep --tough` for maximum rigor: evidence gathering + NeurIPS-level critique
+5. Review evolution tracking section to see long-term progress
+6. Check Evidence Dossier section (deep mode) for newly discovered relevant papers
+7. Address suggestions in next iteration — track in Project Tracker
 
 ---
 
@@ -928,6 +969,29 @@ All paper summaries follow 3-bullet-point structure:
 ---
 
 ## Version History
+
+**v2.4** (2026-02-12):
+- Live ArXiv search in chat: `<<ARXIV: query>>` tag for on-demand ArXiv search during chat, deep chat, and idea develop sessions
+- New `search_arxiv_chat()` function: standalone ArXiv search (no LLM scoring, relevance-sorted, 3-year window, 5 results)
+- Updated system prompts for chat, deep chat, and idea develop to document the new tag
+
+**v2.3** (2026-02-12):
+- Deep iterative analysis: `--deep` now runs 2-round generate-verify-revise pipeline (up to 12 steps)
+- Smart evidence triage: LLM decides vault-only vs ArXiv search, avoids redundant searches
+- Rubric-based verification: 5 criteria (math rigor, novelty, feasibility, evidence support, gap coverage)
+- Conditional Round 2: re-formulation + re-verification only on REVISE verdict
+- Full PDF download for top 3 ArXiv evidence papers (no truncation)
+- Evidence dossier with `[[wikilink]]` vault references in output
+- New IdeaAnalysis fields: verification_text, evidence_dossier, evidence_papers
+- New prompts: EVIDENCE_TRIAGE, VERIFICATION_RUBRIC, EVIDENCE_REFORMULATION, LIGHT_VERIFICATION
+
+**v2.2** (2026-02-12):
+- Vault reorganization: numbered file prefixes (`0. Idea.md`, `1. AI_Context.md`, etc.)
+- Progression.md → Progression/ folder for daily notes
+- New Info/ folder for miscellaneous files
+- Smart context loading: `3. Reference.md` loaded in full (no truncation)
+- AI vault access: `<<LOOKUP: Paper>>` and `<<SEARCH: query>>` tags for on-demand context via qmd semantic search
+- Analyze context: no longer reads all project files (AI_Context already has summary), annotations via qmd semantic search
 
 **v2.1** (2026-02-11):
 - Added Project Tracker with wikilink resolution

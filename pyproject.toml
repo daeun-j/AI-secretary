@@ -17,6 +17,8 @@ dependencies = [
     "rich>=13.0",
     "bibtexparser>=1.4",
     "scholarly>=1.7",
+    "pymupdf>=1.24",
+    "flatlatex>=0.15",
 ]
 
 [project.optional-dependencies]
@@ -26,7 +28,7 @@ dev = [
 ]
 
 [project.scripts]
-ai-secretary = "ai_secretary.cli:cli"
+namoo-ai = "ai_secretary.cli:cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]

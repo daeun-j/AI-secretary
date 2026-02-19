@@ -199,6 +199,58 @@ def search_arxiv_deep(
     return results
 
 
+def search_arxiv_chat(
+    query: str,
+    categories: list[str] | None = None,
+    max_results: int = 5,
+    years: int = 3,
+) -> list[PaperResult]:
+    """Lightweight ArXiv search for interactive chat (no LLM scoring).
+
+    Takes a free-form query string, sanitizes it, and returns papers sorted
+    by ArXiv relevance. Designed for the <<ARXIV: query>> tag in chat mode.
+    """
+    clean = _sanitize_query(query)
+    if len(clean) < 3:
+        return []
+
+    cats = categories or ["cs.CV", "cs.AI", "cs.LG", "cs.SD", "cs.RO"]
+    cutoff = datetime.now() - timedelta(days=years * 365)
+
+    cat_filter = " OR ".join(f"cat:{c}" for c in cats)
+    full_query = f"({clean}) AND ({cat_filter})"
+
+    search = arxiv.Search(
+        query=full_query,
+        max_results=max_results,
+        sort_by=arxiv.SortCriterion.Relevance,
+    )
+
+    results: list[PaperResult] = []
+    client = arxiv.Client()
+
+    try:
+        for paper in client.results(search):
+            pub_date = paper.published.replace(tzinfo=None)
+            if pub_date < cutoff:
+                continue
+            results.append(
+                PaperResult(
+                    arxiv_id=paper.entry_id.split("/")[-1],
+                    title=paper.title.replace("\n", " "),
+                    authors=[a.name for a in paper.authors],
+                    abstract=paper.summary.replace("\n", " "),
+                    published=pub_date,
+                    categories=list(paper.categories[:3]),
+                    pdf_url=paper.pdf_url or "",
+                )
+            )
+    except Exception:
+        pass
+
+    return results
+
+
 def deduplicate(
     papers: list[PaperResult],
     known_titles: set[str],

@@ -31,13 +31,12 @@ def test_idea_note_template_format():
 
 def test_project_template_format():
     """Test that PROJECT_TEMPLATE has expected files."""
-    assert "Idea.md" in PROJECT_TEMPLATE
-    assert "Reference.md" in PROJECT_TEMPLATE
-    assert "Progression.md" in PROJECT_TEMPLATE
-    assert "TODO.md" in PROJECT_TEMPLATE
+    assert "0. Idea.md" in PROJECT_TEMPLATE
+    assert "3. Reference.md" in PROJECT_TEMPLATE
+    assert "5. TODO.md" in PROJECT_TEMPLATE
 
-    # Check that Idea.md includes idea_content placeholder
-    assert "{idea_content}" in PROJECT_TEMPLATE["Idea.md"]
+    # Check that Idea file includes idea_content placeholder
+    assert "{idea_content}" in PROJECT_TEMPLATE["0. Idea.md"]
 
 
 def test_write_idea_template(tmp_path):
@@ -104,16 +103,17 @@ def test_write_promoted_project(tmp_path):
 
     assert result.exists()
     assert result.name == "TestProject"
-    assert (result / "Idea.md").exists()
-    assert (result / "Reference.md").exists()
-    assert (result / "Progression.md").exists()
-    assert (result / "TODO.md").exists()
+    assert (result / "0. Idea.md").exists()
+    assert (result / "3. Reference.md").exists()
+    assert (result / "5. TODO.md").exists()
+    assert (result / "Progression").is_dir()
+    assert (result / "Info").is_dir()
     assert (result / "Reference").exists()
     assert (result / "ArXiv_Digest").exists()
     assert (result / "AI_Analysis").exists()
 
     # Check that idea content was seeded
-    idea_md = (result / "Idea.md").read_text()
+    idea_md = (result / "0. Idea.md").read_text()
     assert "Test intuition" in idea_md
     assert "**User**: question" in idea_md
 

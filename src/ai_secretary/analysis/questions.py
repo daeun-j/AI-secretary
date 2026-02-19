@@ -76,16 +76,18 @@ def _is_substantive_question(text: str) -> bool:
 def extract_questions_from_project(
     project_path: Path,
     analysis_folder: str = "AI_Analysis",
+    idea_file: str = "0. Idea.md",
 ) -> list[ResearchQuestion]:
-    """Extract questions from Idea.md, Ideas.md, and recent AI_Analysis files."""
+    """Extract questions from Idea file and recent AI_Analysis files."""
     questions: list[ResearchQuestion] = []
 
-    # From Idea.md / Ideas.md
-    for name in ("Idea.md", "Ideas.md"):
+    # From Idea file (try configured name, then legacy names)
+    for name in (idea_file, "Idea.md", "Ideas.md"):
         idea_path = project_path / name
         if idea_path.exists():
             text = idea_path.read_text(encoding="utf-8")
             questions.extend(extract_questions_from_text(text, source=name))
+            break  # Only use the first match
 
     # From recent AI_Analysis (last 3 files)
     analysis_dir = project_path / analysis_folder

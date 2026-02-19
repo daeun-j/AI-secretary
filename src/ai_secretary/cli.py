@@ -14,6 +14,41 @@ from ai_secretary.config import DEFAULT_CONFIG_PATH, Config, ProjectConfig, init
 console = Console()
 
 
+def _latex_to_unicode(text: str) -> str:
+    """Convert LaTeX math ($..$ and $$..$$) in text to Unicode approximations."""
+    import re
+    try:
+        import flatlatex
+        converter = flatlatex.converter()
+        converter.allow_zw = False
+    except ImportError:
+        return text
+
+    # Operators that flatlatex doesn't handle — replace before conversion
+    _OPERATOR_MAP = {
+        r'\log': 'log', r'\exp': 'exp', r'\sin': 'sin', r'\cos': 'cos',
+        r'\tan': 'tan', r'\min': 'min', r'\max': 'max', r'\sup': 'sup',
+        r'\inf': 'inf', r'\lim': 'lim', r'\det': 'det', r'\dim': 'dim',
+        r'\arg': 'arg', r'\tanh': 'tanh', r'\sinh': 'sinh', r'\cosh': 'cosh',
+        r'\softmax': 'softmax', r'\text': '', r'\mathrm': '', r'\operatorname': '',
+    }
+
+    def _convert(match: re.Match) -> str:
+        latex = match.group(1)
+        # Pre-process: replace text-mode operators
+        for cmd, repl in _OPERATOR_MAP.items():
+            latex = latex.replace(cmd, repl)
+        try:
+            return converter.convert(latex)
+        except Exception:
+            return match.group(0)
+
+    # Replace $$...$$ (display math) first, then $...$ (inline math)
+    text = re.sub(r'\$\$(.+?)\$\$', _convert, text, flags=re.DOTALL)
+    text = re.sub(r'(?<!\$)\$([^\$]+?)\$(?!\$)', _convert, text)
+    return text
+
+
 def _get_config(config_path: str | None = None) -> Config:
     path = Path(config_path) if config_path else None
     try:
@@ -36,6 +71,11 @@ def _get_vault_reader(config: Config):
 def _get_obsidian_cli(config: Config):
     from ai_secretary.vault.obsidian_cli import ObsidianCLI
     return ObsidianCLI(config.vault_path, config.vault_name)
+
+
+def _print_usage(router) -> None:
+    """Print a concise usage summary after a command finishes."""
+    console.print(f"\n[dim]{router.usage.summary()}[/dim]")
 
 
 @click.group()
@@ -313,7 +353,7 @@ def config_update(ctx, project_name, yes):
     else:
         console.print("\n[yellow]No changes applied.[/yellow]")
 
-    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests}[/dim]")
+    _print_usage(router)
 
 
 @cli.group()
@@ -518,9 +558,7 @@ def papers_search(ctx, project_name, max_results):
         if connections:
             console.print(f"  [green]Connections found:[/green] {len(connections)}")
 
-    # Print usage
-    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests} (remaining today: {router.usage.gemini_remaining})[/dim]")
-    console.print(f"[dim]OpenAI tokens: {router.usage.openai_tokens}[/dim]")
+    _print_usage(router)
 
 
 @papers.command("interests")
@@ -650,8 +688,7 @@ def papers_interests(ctx, interest_name, max_results):
         console.print(f"  [green]Reference pages created:[/green] {ref_count}")
         console.print(f"  [green]Digest written to:[/green] {output_path}")
 
-    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests} (remaining today: {router.usage.gemini_remaining})[/dim]")
-    console.print(f"[dim]OpenAI tokens: {router.usage.openai_tokens}[/dim]")
+    _print_usage(router)
 
 
 def _find_relevant_annotations(
@@ -760,6 +797,105 @@ def _find_relevant_annotations(
     # Sort by relevance score descending
     results.sort(key=lambda x: -x["relevance_score"])
     return results
+
+
+def _find_annotations_qmd(
+    vault_path: Path,
+    project_name: str,
+    cfg,
+    project,
+) -> list:
+    """Find relevant annotations using qmd semantic search, with keyword fallback.
+
+    Uses qmd to search the Annotations/ folder semantically using the project's
+    keywords. Falls back to keyword-based tag matching if qmd is unavailable.
+    """
+    from ai_secretary.vault.reader import parse_frontmatter
+
+    # Build search query from project keywords
+    project_cfg = cfg.projects.get(project_name)
+    search_terms = [project_name]
+    if project_cfg:
+        search_terms.extend(project_cfg.main_keywords[:5])
+        search_terms.extend(project_cfg.extra_keywords[:3])
+    search_terms.extend(project.keywords[:5])
+    query = " ".join(dict.fromkeys(search_terms))  # deduplicate, preserve order
+
+    # Try qmd semantic search
+    try:
+        from ai_secretary.vault.obsidian_cli import ObsidianCLI
+        ocli = ObsidianCLI(str(vault_path), vault_name=cfg.vault_name if hasattr(cfg, 'vault_name') else None)
+        if ocli.qmd_available:
+            results = ocli.semantic_search(query, mode="hybrid", n=20)
+            if results:
+                from ai_secretary.vault.models import Annotation
+                anns = []
+                for item in results:
+                    item_path = item.get("path", "")
+                    # Only include results from Annotations/
+                    if "Annotations" not in item_path and "Annotation" not in item_path:
+                        continue
+                    file_path = Path(item_path)
+                    if not file_path.is_absolute():
+                        file_path = vault_path / file_path
+                    if not file_path.exists():
+                        continue
+                    try:
+                        text = file_path.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        continue
+                    meta, body = parse_frontmatter(text)
+                    tags = meta.get("tags", [])
+                    if isinstance(tags, str):
+                        tags = [tags]
+                    # Extract brief summary
+                    summary_lines = []
+                    for line in body.splitlines()[:20]:
+                        s = line.strip()
+                        if s and not s.startswith("#") and not s.startswith("---"):
+                            summary_lines.append(s)
+                        if len(" ".join(summary_lines)) > 300:
+                            break
+                    anns.append(Annotation(
+                        title=meta.get("title", file_path.stem),
+                        path=file_path,
+                        year=meta.get("year"),
+                        tags=tags,
+                        content_summary=" ".join(summary_lines)[:400],
+                    ))
+                if anns:
+                    return anns
+    except Exception:
+        pass  # Fall through to keyword-based fallback
+
+    # Fallback: keyword-based tag matching
+    annotations = reader_module_annotations(vault_path, project_name, cfg, project)
+    return annotations
+
+
+def reader_module_annotations(vault_path, project_name, cfg, project):
+    """Keyword-based annotation fallback when qmd is unavailable."""
+    from ai_secretary.vault.reader import VaultReader
+    reader = VaultReader(vault_path)
+    annotations = reader.read_annotations()
+
+    project_cfg = cfg.projects.get(project_name)
+    match_keywords: set[str] = set()
+    if project_cfg:
+        match_keywords.update(k.lower() for k in project_cfg.main_keywords)
+        match_keywords.update(k.lower() for k in project_cfg.extra_keywords)
+    match_keywords.update(k.lower() for k in project.keywords[:20])
+    match_keywords.update(w.lower() for w in project_name.split() if len(w) > 2)
+
+    related_anns = []
+    for _topic, anns in annotations.items():
+        for ann in anns:
+            if not ann.tags:
+                continue
+            ann_tags_lower = {t.lower() for t in ann.tags}
+            if ann_tags_lower & match_keywords:
+                related_anns.append(ann)
+    return related_anns
 
 
 @papers.command("reference")
@@ -914,7 +1050,7 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
     # ---------------------------------------------------------------
 
     # Read existing Reference.md if present
-    existing_ref_path = project.path / "Reference.md"
+    existing_ref_path = project.path / cfg.output.reference_file
     existing_content = ""
     if existing_ref_path.exists():
         try:
@@ -927,7 +1063,7 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
                     existing_content = raw
             else:
                 existing_content = raw
-            console.print(f"  [dim]Existing Reference.md found ({len(existing_content)} chars), will merge[/dim]")
+            console.print(f"  [dim]Existing reference file found ({len(existing_content)} chars), will merge[/dim]")
         except OSError:
             existing_content = ""
 
@@ -973,12 +1109,12 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
         f"Ideas: {'; '.join(project.ideas[:5])}\n"
     )
 
-    console.print(f"  [dim]Organizing {len(vault_annotations)} vault + {len(papers)} new papers into Reference.md...[/dim]")
+    console.print(f"  [dim]Organizing {len(vault_annotations)} vault + {len(papers)} new papers into reference file...[/dim]")
 
     organize_prompt = REFERENCE_ORGANIZER_PROMPT.format(
         project_name=project_name,
         project_context=project_context,
-        existing_reference=existing_content or "(no existing Reference.md)",
+        existing_reference=existing_content or "(no existing reference file)",
         paper_list=paper_list_text,
     )
 
@@ -988,7 +1124,7 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
         console=console,
         transient=True,
     ) as progress:
-        progress.add_task("Generating organized Reference.md...", total=None)
+        progress.add_task("Generating organized reference file...", total=None)
         organized = router.generate(
             prompt=organize_prompt,
             role="thinker",
@@ -1000,14 +1136,15 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
         project_path=project.path,
         organized_content=organized,
         project_name=project_name,
+        reference_file=cfg.output.reference_file,
     )
 
     if output_path.name == "Reference_AI_Draft.md":
-        console.print(f"  [yellow]Existing Reference.md preserved[/yellow]")
+        console.print(f"  [yellow]Existing reference file preserved[/yellow]")
         console.print(f"  [green]AI draft written to:[/green] {output_path}")
-        console.print(f"  [dim]Review and merge manually into Reference.md[/dim]")
+        console.print(f"  [dim]Review and merge manually into reference file[/dim]")
     else:
-        console.print(f"  [green]Reference.md written to:[/green] {output_path}")
+        console.print(f"  [green]Reference file written to:[/green] {output_path}")
 
     # Update memory
     if papers:
@@ -1017,9 +1154,7 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
     total = len(vault_annotations) + len(papers)
     console.print(f"\n  [bold green]Done![/bold green] {total} papers ({len(vault_annotations)} vault + {len(papers)} new) organized")
 
-    # Print usage
-    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests} (remaining today: {router.usage.gemini_remaining})[/dim]")
-    console.print(f"[dim]OpenAI tokens: {router.usage.openai_tokens}[/dim]")
+    _print_usage(router)
 
 
 @cli.command()
@@ -1036,7 +1171,6 @@ def analyze(ctx, project_name, deep, tough):
     cfg = _get_config(ctx.obj.get("config_path"))
     router = _get_router(cfg)
     reader = _get_vault_reader(cfg)
-    annotations = reader.read_annotations()
 
     if project_name:
         project_names = [project_name]
@@ -1062,34 +1196,17 @@ def analyze(ctx, project_name, deep, tough):
             console.print(f"  [red]Project not found: {pname}[/red]")
             continue
 
-        # --- Improvement #3: Fix annotation matching ---
-        # Use project keywords from config (not substring match on project name)
-        project_cfg = cfg.projects.get(pname)
-        match_keywords: set[str] = set()
-        if project_cfg:
-            match_keywords.update(k.lower() for k in project_cfg.main_keywords)
-            match_keywords.update(k.lower() for k in project_cfg.extra_keywords)
-        # Also add vault-extracted keywords
-        match_keywords.update(k.lower() for k in project.keywords[:20])
-        # Add project name words as fallback
-        match_keywords.update(w.lower() for w in pname.split() if len(w) > 2)
-
-        related_anns = []
-        for _topic, anns in annotations.items():
-            for ann in anns:
-                if not ann.tags:
-                    continue
-                ann_tags_lower = {t.lower() for t in ann.tags}
-                # Match if any annotation tag overlaps with project keywords
-                if ann_tags_lower & match_keywords:
-                    related_anns.append(ann)
+        # --- Find related annotations via qmd semantic search ---
+        related_anns = _find_annotations_qmd(
+            Path(cfg.vault_path), pname, cfg, project,
+        )
 
         # --- Load ArXiv Digests (recent paper discoveries with summaries) ---
         digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
         digest_text = _load_recent_digests(project.path, digest_folder)
 
         # --- Load Reference.md content (no wikilink resolution needed) ---
-        ref_md_path = project.path / "Reference.md"
+        ref_md_path = project.path / cfg.output.reference_file
         ref_md_content = ""
         if ref_md_path.exists():
             try:
@@ -1122,27 +1239,25 @@ def analyze(ctx, project_name, deep, tough):
                 pass
 
         # --- Run multi-step analysis with progress ---
-        step_labels = {
-            1: "Step 1/8: Building context...",
-            2: "Step 2/8: Formulating problem...",
-            3: "Step 3/8: Adversarial critique...",
-            4: "Step 4/8: Refining formulation...",
-            5: "Step 5/8: Assessing novelty...",
-            6: "Step 6/8: Generating pivot suggestions...",
-            7: "Step 7/8: Designing experiments...",
-            8: "Step 8/8: Generating suggestions...",
-        }
-
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
             console=console,
         ) as progress:
-            task = progress.add_task("Step 1/8: Building context...", total=None)
+            task = progress.add_task("Step 1: Building context...", total=None)
 
             def on_step(name: str, num: int, total: int):
-                label = step_labels.get(num, f"Step {num}/{total}: {name}...")
-                progress.update(task, description=label)
+                progress.update(task, description=f"Step {num}/{total}: {name}...")
+
+            # Deep mode gets extra params for evidence gathering
+            extra_deep_kwargs = {}
+            if deep:
+                extra_deep_kwargs = dict(
+                    arxiv_config=cfg.arxiv,
+                    known_titles=reader.get_all_known_paper_titles(),
+                    vault_name=cfg.vault_name,
+                    cfg=cfg,
+                )
 
             analysis = analyze_idea(
                 project=project,
@@ -1158,6 +1273,7 @@ def analyze(ctx, project_name, deep, tough):
                 open_questions=open_questions_text,
                 tracker_file=cfg.output.tracker_file,
                 vault_path=cfg.vault_path,
+                **extra_deep_kwargs,
             )
 
         output_path = write_idea_analysis(
@@ -1169,12 +1285,14 @@ def analyze(ctx, project_name, deep, tough):
         pctx.record_analysis()
 
         n_anns = len(related_anns)
+        evidence_info = ""
+        if deep and analysis.evidence_papers:
+            evidence_info = f", {len(analysis.evidence_papers)} evidence papers"
         console.print(f"  [dim]Context: {n_anns} annotations, digests, "
-                       f"{'with' if ai_context else 'no'} AI context + tracker[/dim]")
+                       f"{'with' if ai_context else 'no'} AI context + tracker{evidence_info}[/dim]")
         console.print(f"  [green]Analysis written to:[/green] {output_path}")
 
-    console.print(f"\n[dim]Gemini requests: {router.usage.gemini_requests}[/dim]")
-    console.print(f"[dim]OpenAI tokens: {router.usage.openai_tokens}[/dim]")
+    _print_usage(router)
 
 
 def _load_recent_papers(project_path: Path) -> list:
@@ -1276,6 +1394,67 @@ def _load_recent_digests(
     return "\n\n---\n\n".join(parts) if parts else "(no digests yet)"
 
 
+def _load_reference_summaries(
+    project_path: Path,
+    folder_name: str = "Reference",
+    max_papers: int = 50,
+    max_chars_per_paper: int = 400,
+) -> str:
+    """Load brief summaries from Reference/ paper pages for chat context.
+
+    Returns a condensed index of all paper summaries so the AI knows what's
+    available. Users can load full details via /add [[Paper Name]].
+    """
+    import yaml as _yaml
+
+    ref_dir = project_path / folder_name
+    if not ref_dir.exists():
+        return ""
+
+    entries = []
+    for md_file in sorted(ref_dir.glob("*.md"), reverse=True)[:max_papers]:
+        try:
+            text = md_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+
+        # Parse frontmatter for metadata
+        year = ""
+        relevance = ""
+        if text.startswith("---"):
+            end = text.find("---", 3)
+            if end != -1:
+                try:
+                    meta = _yaml.safe_load(text[3:end])
+                    if isinstance(meta, dict):
+                        year = str(meta.get("year", ""))
+                        relevance = str(meta.get("relevance", ""))
+                except _yaml.YAMLError:
+                    pass
+                body = text[end + 3:].strip()
+            else:
+                body = text
+        else:
+            body = text
+
+        # Extract brief summary (first substantive lines)
+        summary_lines = []
+        for line in body.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            summary_lines.append(stripped)
+            if len(" ".join(summary_lines)) > max_chars_per_paper:
+                break
+
+        brief = " ".join(summary_lines)[:max_chars_per_paper]
+        meta_tag = f"({year})" if year else ""
+        rel_tag = f" [rel:{relevance}]" if relevance else ""
+        entries.append(f"- **[[{md_file.stem}]]** {meta_tag}{rel_tag}: {brief}")
+
+    return "\n".join(entries) if entries else ""
+
+
 def _extract_research_goal(ai_context: str) -> str:
     """Extract the Research Goal section from AI_Context.md content.
 
@@ -1308,6 +1487,7 @@ def _extract_research_goal(ai_context: str) -> str:
 def _load_reference_md(
     project_path: Path,
     vault_path: Path,
+    reference_file: str = "3. Reference.md",
 ) -> tuple[str, dict[str, str]]:
     """Load Reference.md and resolve its [[wikilinks]] to paper content.
 
@@ -1322,7 +1502,7 @@ def _load_reference_md(
     """
     import re
 
-    ref_path = project_path / "Reference.md"
+    ref_path = project_path / reference_file
     if not ref_path.exists():
         return "", {}
 
@@ -1438,13 +1618,17 @@ GUIDELINES:
 - Be constructive but brutally honest about weaknesses
 - Use $inline$ LaTeX when mathematical precision helps
 - If the idea seems ready for a full project, suggest using /promote
+- You have access to the researcher's vault. When you NEED deeper content to ground your challenge or suggestion, use these tags:
+  <<LOOKUP: Paper Name>> — loads the full summary of a specific paper from Reference/ or Annotations/.
+  <<SEARCH: query>> — searches the entire vault (using semantic search) for relevant notes.
+  <<ARXIV: search query>> — searches ArXiv for recent papers matching the query. Use when discussing topics not covered in the vault, or to verify claims against current literature. Use specific technical terms.
+  Place these tags at the END of your response. The system will fetch the content and you can use it in your next reply.
+  Only use these when you genuinely need more detail — not for every paper you mention.
 """
 
 
 CHAT_SYSTEM_PROMPT = """\
-OVERRIDE: You are now in CHAT mode. Ignore any prior instructions about providing pseudocode, deriving objectives, or writing formal analyses. This is a casual research conversation.
-
-You are an AI research advisor having a conversation with a PhD student. You have deep context about their project loaded below.
+You are an AI research advisor having a casual conversation with a PhD student. You have deep context about their project loaded below.
 
 PROJECT: {project_name}
 
@@ -1454,7 +1638,7 @@ AI CONTEXT (comprehensive project summary):
 PROJECT TRACKER (researcher's current state):
 {project_tracker}
 
-PAPER ORGANIZATION (Reference.md):
+PAPER ORGANIZATION (Reference):
 {reference_md}
 
 RECENT ARXIV DIGESTS (latest paper discoveries):
@@ -1462,18 +1646,26 @@ RECENT ARXIV DIGESTS (latest paper discoveries):
 
 {open_questions}
 
-IMPORTANT GUIDELINES FOR CHAT:
-- This is a CONVERSATION, not a report. Answer what is asked — nothing more.
-- Be concise. If the student asks a simple question, give a short answer.
-- Do NOT provide code (Python, pseudocode, etc.) unless explicitly asked.
-- Do NOT write full mathematical derivations unless explicitly asked.
-- Reference specific papers using [[wikilinks]] when relevant.
-- Use $inline$ LaTeX only when math notation genuinely helps clarity.
+RESPONSE STYLE — THIS IS CRITICAL:
+- Talk like a knowledgeable colleague, NOT like a report generator.
+- Match the length and formality of your response to the question. Simple question → short answer. Complex question → longer, but still conversational.
+- Do NOT use numbered lists, bullet points, or headers unless the question specifically asks for a list or breakdown. Prefer flowing prose.
+- Do NOT structure every response with sections like "Key Points:", "Summary:", "Recommendations:" etc.
+- Do NOT provide code, pseudocode, or mathematical derivations unless explicitly asked.
+- Use $inline$ LaTeX only when math notation genuinely helps clarity — not to show rigor.
+- Reference specific papers using [[wikilinks]] when relevant, but weave them into the conversation naturally.
 - Build on the researcher's existing ideas — don't start from scratch.
 - Be honest about weaknesses and limitations.
 - If you're unsure, say so rather than going off on tangents.
 - Reference the project tracker to understand what the researcher is currently focused on and blocked by.
 - If the conversation touches on a tracked open question, mention it.
+
+VAULT ACCESS (use sparingly — only when you genuinely need more detail):
+- <<LOOKUP: Paper Name>> — loads a specific paper from Reference/.
+- <<SEARCH: query>> — semantic search across the vault.
+- <<ARXIV: search query>> — searches ArXiv for recent papers.
+  Place these tags at the END of your response. The system will fetch the content for your next reply.
+- The researcher can also use /add [[Paper Name]] to manually load content.
 """
 
 
@@ -1494,7 +1686,7 @@ AI CONTEXT:
 PROJECT TRACKER (researcher's current state):
 {project_tracker}
 
-PAPER ORGANIZATION (Reference.md):
+PAPER ORGANIZATION (Reference):
 {reference_md}
 
 RECENT ARXIV DIGESTS:
@@ -1512,6 +1704,13 @@ GUIDELINES:
 - Suggest experiments that could falsify claims
 - Keep responses focused: address one point deeply rather than many superficially
 - If the conversation touches on an open research question, proactively note it
+- You have access to the researcher's vault. When you NEED deeper content to ground your argument or challenge, use these tags:
+  <<LOOKUP: Paper Name>> — loads the full summary of a specific paper from Reference/ folder.
+  <<SEARCH: query>> — searches the entire vault (using semantic search) for relevant notes.
+  <<ARXIV: search query>> — searches ArXiv for recent papers matching the query. Use when discussing topics not covered in the vault, or to verify claims against current literature. Use specific technical terms.
+  Place these tags at the END of your response. The system will fetch the content and you can use it in your next reply.
+  Only use these when you genuinely need more detail — not for every paper you mention.
+- The researcher can also use /add [[Paper Name]] to manually load any paper or file.
 """
 
 
@@ -1542,9 +1741,9 @@ def chat(ctx, project_name, role, deep):
     pctx = ProjectContext(project, cfg.output.context_file)
     ai_context = pctx.get_context_for_prompt()
 
-    # Reference.md — paper organization with wikilinks (capped)
-    ref_path = project.path / "Reference.md"
-    ref_text = "(no Reference.md)"
+    # Reference file — full content (no wikilink resolution)
+    ref_path = project.path / cfg.output.reference_file
+    ref_text = "(no reference file)"
     if ref_path.exists():
         try:
             raw = ref_path.read_text(encoding="utf-8")
@@ -1552,11 +1751,11 @@ def chat(ctx, project_name, role, deep):
             if raw.startswith("---"):
                 end = raw.find("---", 3)
                 if end != -1:
-                    ref_text = raw[end + 3:].strip()[:3000]
+                    ref_text = raw[end + 3:].strip()
                 else:
-                    ref_text = raw[:3000]
+                    ref_text = raw
             else:
-                ref_text = raw[:3000]
+                ref_text = raw
         except OSError:
             pass
 
@@ -1572,7 +1771,7 @@ def chat(ctx, project_name, role, deep):
 
     # Load open research questions if Questions.md exists
     questions_text = ""
-    questions_path = project.path / "Questions.md"
+    questions_path = project.path / cfg.output.questions_file
     if questions_path.exists():
         try:
             from ai_secretary.analysis.questions import parse_questions_file
@@ -1610,9 +1809,12 @@ def chat(ctx, project_name, role, deep):
     console.print(f"  {mode_label}")
     has_tracker = not tracker_text.startswith("(no Project Tracker") and not tracker_text.startswith("(Project Tracker exists but")
     tracker_tag = " + tracker" if has_tracker else ""
-    console.print(f"  [dim]Context: AI_Context + Reference.md + recent digests{tracker_tag}[/dim]")
+    console.print(f"  [dim]Context: AI_Context + Reference + recent digests{tracker_tag}[/dim]")
     console.print(f"  [dim]Commands: /add /challenge /decompose /evidence /idea /save /role /refresh /clear /exit[/dim]")
     console.print()
+
+    # ArXiv categories for <<ARXIV: ...>> tag
+    _arxiv_cats = cfg.arxiv.default_categories
 
     # Conversation loop
     history: list[dict[str, str]] = []
@@ -1623,6 +1825,7 @@ def chat(ctx, project_name, role, deep):
             user_input = console.input("[bold green]You >[/bold green] ").strip()
         except (EOFError, KeyboardInterrupt):
             console.print("\n[dim]Goodbye![/dim]")
+            _print_usage(router)
             break
 
         if not user_input:
@@ -1638,6 +1841,7 @@ def chat(ctx, project_name, role, deep):
             generate_after_command = False
 
             if cmd == "/exit" or cmd == "/quit":
+                _print_usage(router)
                 console.print("[dim]Goodbye![/dim]")
                 break
 
@@ -1663,7 +1867,7 @@ def chat(ctx, project_name, role, deep):
                 digest_text = _load_recent_digests(project.path, digest_folder)
                 # Reload questions for both modes
                 questions_text = ""
-                questions_path = project.path / "Questions.md"
+                questions_path = project.path / cfg.output.questions_file
                 if questions_path.exists():
                     try:
                         from ai_secretary.analysis.questions import parse_questions_file
@@ -1814,9 +2018,14 @@ def chat(ctx, project_name, role, deep):
                             max_tokens=4096,
                         )
                     history.append({"role": "assistant", "content": response.content})
+                    # Process AI lookup/search requests
+                    _process_ai_lookup_requests(
+                        response.content, project.path, Path(cfg.vault_path), history, console,
+                        arxiv_categories=_arxiv_cats,
+                    )
                     console.print(f"\n[bold blue]AI:[/bold blue]")
                     from rich.markdown import Markdown
-                    console.print(Markdown(response.content))
+                    console.print(Markdown(_latex_to_unicode(response.content)))
                     console.print()
                 except Exception as e:
                     console.print(f"[red]Error: {e}[/red]")
@@ -1845,14 +2054,185 @@ def chat(ctx, project_name, role, deep):
             assistant_msg = response.content
             history.append({"role": "assistant", "content": assistant_msg})
 
+            # Process AI lookup/search requests
+            _process_ai_lookup_requests(
+                assistant_msg, project.path, Path(cfg.vault_path), history, console,
+                arxiv_categories=_arxiv_cats,
+            )
+
             # Render as markdown in terminal (use /save to export raw markdown)
             console.print()
-            console.print(Markdown(assistant_msg))
+            console.print(Markdown(_latex_to_unicode(assistant_msg)))
             console.print()
 
         except Exception as e:
             console.print(f"  [red]Error: {e}[/red]")
             history.pop()  # Remove the failed user message
+
+
+def _process_ai_lookup_requests(
+    assistant_msg: str,
+    project_path: Path,
+    vault_path: Path,
+    history: list[dict[str, str]],
+    console: Console,
+    *,
+    arxiv_categories: list[str] | None = None,
+) -> int:
+    """Process <<LOOKUP: ...>>, <<SEARCH: ...>>, and <<ARXIV: ...>> tags in AI responses.
+
+    When the AI needs deeper context, it places these tags at the end of its
+    response. The system fetches the content and injects it into history so
+    the AI can use it in subsequent turns.
+
+    Args:
+        arxiv_categories: ArXiv category list for ARXIV tag. When None, ARXIV
+            tags are silently skipped.
+
+    Returns the number of items loaded.
+    """
+    import re
+
+    lookups = re.findall(r'<<LOOKUP:\s*(.+?)>>', assistant_msg)
+    searches = re.findall(r'<<SEARCH:\s*(.+?)>>', assistant_msg)
+    arxiv_queries = re.findall(r'<<ARXIV:\s*(.+?)>>', assistant_msg)
+
+    if not lookups and not searches and not arxiv_queries:
+        return 0
+
+    count = 0
+
+    # --- Handle LOOKUP: load specific papers from Reference/ ---
+    ref_dir = project_path / "Reference"
+    for paper_name in dict.fromkeys(lookups):
+        paper_name = paper_name.strip()
+
+        # Check if already loaded
+        marker_check = f"[Source: {paper_name}]"
+        if any(marker_check in msg.get("content", "") for msg in history):
+            continue
+
+        found_path = None
+        if ref_dir.exists():
+            # Exact match
+            candidate = ref_dir / f"{paper_name}.md"
+            if candidate.exists():
+                found_path = candidate
+            else:
+                # Case-insensitive search
+                for md_file in ref_dir.iterdir():
+                    if md_file.suffix == ".md" and md_file.stem.lower() == paper_name.lower():
+                        found_path = md_file
+                        break
+
+        # Also search Annotations/ if not found in Reference/
+        if not found_path:
+            annotations_root = vault_path / "Annotations"
+            if annotations_root.exists():
+                for md_file in annotations_root.rglob("*.md"):
+                    if md_file.stem.lower() == paper_name.lower():
+                        found_path = md_file
+                        break
+
+        if not found_path:
+            console.print(f"  [dim]Lookup not found: {paper_name}[/dim]")
+            continue
+
+        try:
+            content = found_path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+
+        # Strip frontmatter
+        body = content
+        if content.startswith("---"):
+            end = content.find("---", 3)
+            if end != -1:
+                body = content[end + 3:].strip()
+
+        history.append({
+            "role": "user",
+            "content": f"[Source: {paper_name}]\n\n{body}",
+        })
+        count += 1
+        console.print(f"  [dim]Loaded: {paper_name}[/dim]")
+
+    # --- Handle SEARCH: semantic vault search via qmd ---
+    for query in dict.fromkeys(searches):
+        query = query.strip()
+        console.print(f"  [dim]Searching vault: {query}...[/dim]")
+
+        try:
+            from ai_secretary.vault.obsidian_cli import ObsidianCLI
+            ocli = ObsidianCLI(str(vault_path))
+            results = ocli.search_notes(query)
+        except Exception:
+            results = []
+
+        if not results:
+            history.append({
+                "role": "user",
+                "content": f"[Search results for '{query}']: No results found.",
+            })
+            count += 1
+            continue
+
+        # Format top results with snippets
+        parts = [f"[Search results for '{query}']:"]
+        for rel_path, snippet in results[:8]:
+            parts.append(f"\n**{rel_path}**\n{snippet}")
+
+        history.append({
+            "role": "user",
+            "content": "\n".join(parts),
+        })
+        count += 1
+        console.print(f"  [dim]Found {min(len(results), 8)} results for: {query}[/dim]")
+
+    # --- Handle ARXIV: live ArXiv search ---
+    if arxiv_categories and arxiv_queries:
+        from ai_secretary.arxiv.search import search_arxiv_chat
+
+        for aq in dict.fromkeys(arxiv_queries):
+            aq = aq.strip()
+
+            # Dedup: skip if we already fetched this query
+            marker = f"[ArXiv results for '{aq}']"
+            if any(marker in msg.get("content", "") for msg in history):
+                continue
+
+            console.print(f"  [dim]Searching ArXiv: {aq}...[/dim]")
+            papers = search_arxiv_chat(aq, categories=arxiv_categories)
+
+            if not papers:
+                history.append({
+                    "role": "user",
+                    "content": f"{marker}: No results found.",
+                })
+                count += 1
+                continue
+
+            parts = [f"{marker}:"]
+            for p in papers:
+                year = p.published.strftime("%Y")
+                authors = ", ".join(p.authors[:3])
+                if len(p.authors) > 3:
+                    authors += " et al."
+                snippet = p.abstract[:200] + ("..." if len(p.abstract) > 200 else "")
+                parts.append(
+                    f"\n**{p.title}** ({authors}, {year})\n"
+                    f"ArXiv: {p.arxiv_id} | {p.pdf_url}\n"
+                    f"{snippet}"
+                )
+
+            history.append({
+                "role": "user",
+                "content": "\n".join(parts),
+            })
+            count += 1
+            console.print(f"  [dim]Found {len(papers)} ArXiv papers for: {aq}[/dim]")
+
+    return count
 
 
 def _save_chat_history(
@@ -2397,7 +2777,12 @@ def memory_update(ctx, project_name):
             console=console,
         ) as progress:
             task = progress.add_task(f"Updating context for {pname}...", total=None)
-            path = pctx.update_context_file(router)
+            path = pctx.update_context_file(
+                router,
+                tracker_file=cfg.output.tracker_file,
+                vault_path=Path(cfg.vault_path),
+                reference_file=cfg.output.reference_file,
+            )
 
         console.print(f"  [green]Updated:[/green] {path}")
 
@@ -2408,6 +2793,8 @@ def memory_update(ctx, project_name):
             router=router,
         )
         console.print(f"\n[green]Global context updated:[/green] {global_path}")
+
+    _print_usage(router)
 
 
 @cli.group()
@@ -2492,7 +2879,7 @@ def questions_extract(ctx, project_name):
             continue
 
         # Extract new questions
-        new_qs = extract_questions_from_project(project_path, cfg.output.analysis_folder)
+        new_qs = extract_questions_from_project(project_path, cfg.output.analysis_folder, cfg.output.idea_file)
 
         # Load existing questions
         questions_path = project_path / cfg.output.questions_file
@@ -2598,6 +2985,8 @@ def questions_check(ctx, project_name):
                 console.print(f"    [green]→ {evidence}[/green]")
         else:
             console.print(f"  [dim]No matches found in recent papers.[/dim]")
+
+    _print_usage(router)
 
 
 def _update_idea_status(idea_path: Path, new_status: str) -> None:
@@ -2767,6 +3156,7 @@ def idea_develop(ctx, name, role):
             user_input = console.input("[bold green]You:[/bold green] ").strip()
         except (EOFError, KeyboardInterrupt):
             console.print("\n[dim]Session ended.[/dim]")
+            _print_usage(router)
             break
 
         if not user_input:
@@ -2776,6 +3166,7 @@ def idea_develop(ctx, name, role):
         cmd_arg = user_input[len(cmd):].strip() if cmd else ""
 
         if cmd == "/exit":
+            _print_usage(router)
             console.print("[dim]Session ended.[/dim]")
             break
         elif cmd == "/clear":
@@ -2804,6 +3195,12 @@ def idea_develop(ctx, name, role):
                     vault_path, project_name,
                     idea_content=idea_note.raw_content,
                     discussion_content=disc,
+                    idea_file=cfg.output.idea_file,
+                    reference_file=cfg.output.reference_file,
+                    todo_file=cfg.output.todo_file,
+                    tracker_file=cfg.output.tracker_file,
+                    progression_folder=cfg.output.progression_folder,
+                    info_folder=cfg.output.info_folder,
                 )
                 _update_idea_status(idea_note.path, "promoted")
                 console.print(f"[green]Project created at: {project_dir}[/green]")
@@ -2861,8 +3258,13 @@ def idea_develop(ctx, name, role):
                 max_tokens=4096,
             )
             history.append({"role": "assistant", "content": response.content})
+            # Process AI lookup/search requests
+            _process_ai_lookup_requests(
+                response.content, vault_path / "Project" / "idea", vault_path, history, console,
+                arxiv_categories=cfg.arxiv.default_categories,
+            )
             console.print(f"\n[bold blue]AI:[/bold blue]")
-            console.print(Markdown(response.content))
+            console.print(Markdown(_latex_to_unicode(response.content)))
             console.print()
         except Exception as e:
             console.print(f"[red]Error: {e}[/red]")
@@ -2890,11 +3292,17 @@ def idea_promote(ctx, name, project_name):
         project_dir = write_promoted_project(
             vault_path, project_name,
             idea_content=idea_note.raw_content,
+            idea_file=cfg.output.idea_file,
+            reference_file=cfg.output.reference_file,
+            todo_file=cfg.output.todo_file,
+            tracker_file=cfg.output.tracker_file,
+            progression_folder=cfg.output.progression_folder,
+            info_folder=cfg.output.info_folder,
         )
         _update_idea_status(idea_note.path, "promoted")
         console.print(f"[green]Project created at: {project_dir}[/green]")
-        console.print(f"[dim]Files: Idea.md, Reference.md, Progression.md, TODO.md, Project Tracker.md[/dim]")
-        console.print(f"[dim]Folders: Reference/, ArXiv_Digest/, AI_Analysis/[/dim]")
+        console.print(f"[dim]Files: {cfg.output.idea_file}, {cfg.output.reference_file}, {cfg.output.todo_file}, {cfg.output.tracker_file}[/dim]")
+        console.print(f"[dim]Folders: Reference/, ArXiv_Digest/, AI_Analysis/, {cfg.output.progression_folder}/, {cfg.output.info_folder}/[/dim]")
         console.print(f"\n[yellow]Next steps:[/yellow]")
         console.print(f"  1. Add keywords: edit ~/.ai-secretary/config.yaml")
         console.print(f"  2. Or run: ai-secretary config sync")

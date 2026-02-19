@@ -13,7 +13,7 @@ from ai_secretary.vault.writer import write_context_file
 class ProjectContext:
     """Manages persistent AI context for a project."""
 
-    def __init__(self, project: Project, context_filename: str = "AI_Context.md"):
+    def __init__(self, project: Project, context_filename: str = "1. AI_Context.md"):
         self.project = project
         self.context_filename = context_filename
         self._state_path = project.path / ".ai_secretary_state.json"
@@ -87,26 +87,55 @@ class ProjectContext:
                 continue
         return False
 
-    def generate_summary(self, router: LLMRouter) -> str:
-        """Generate AI context summary for the project."""
-        # Priority files: include in full
-        priority_names = {"Idea.md", "Ideas.md", "Progression.md"}
-        priority_content = ""
-        other_content = ""
-        other_budget = 15000
+    def generate_summary(
+        self,
+        router: LLMRouter,
+        tracker_file: str = "2. Project Tracker.md",
+        vault_path: Path | None = None,
+        reference_file: str = "3. Reference.md",
+    ) -> str:
+        """Generate AI context summary for the project.
 
+        Reads only these files (nothing else):
+          1. Idea files (full content, no truncation)
+          2. Project Tracker (full content + [[wikilinks]] resolved)
+          3. Reference.md (full content, no wikilink resolution)
+        """
+        from ai_secretary.analysis.idea_analyzer import _read_project_tracker
+
+        file_contents = ""
+
+        # --- 1. Idea files (full content) ---
         for name, content in self.project.raw_content.items():
-            # Check if filename (last part of path) is a priority file
             fname = name.rsplit("/", 1)[-1] if "/" in name else name
-            if fname in priority_names:
-                priority_content += f"\n### {name} [PRIORITY — FULL CONTENT]\n{content}\n"
-            else:
-                truncated = content[:1500]
-                entry = f"\n### {name}\n{truncated}\n"
-                if len(other_content) + len(entry) <= other_budget:
-                    other_content += entry
+            if "idea" in fname.lower():
+                file_contents += f"\n### {name} [PRIORITY — FULL CONTENT]\n{content}\n"
 
-        file_contents = priority_content + other_content
+        # --- 2. Tracker with wikilink resolution ---
+        tracker_text = _read_project_tracker(
+            self.project.path,
+            tracker_file=tracker_file,
+            vault_path=vault_path,
+        )
+        file_contents += (
+            f"\n### {tracker_file} [PRIORITY — FULL CONTENT + WIKILINKS]\n{tracker_text}\n"
+        )
+
+        # --- 3. Reference.md (full content, no wikilink resolution) ---
+        ref_path = self.project.path / reference_file
+        if ref_path.exists():
+            try:
+                ref_raw = ref_path.read_text(encoding="utf-8")
+                # Strip frontmatter
+                if ref_raw.startswith("---"):
+                    end = ref_raw.find("---", 3)
+                    if end != -1:
+                        ref_raw = ref_raw[end + 3:].strip()
+                file_contents += (
+                    f"\n### {reference_file} [FULL CONTENT]\n{ref_raw}\n"
+                )
+            except OSError:
+                pass
 
         prompt = CONTEXT_SUMMARY_PROMPT.format(
             project_name=self.project.name,
@@ -119,9 +148,20 @@ class ProjectContext:
         )
         return response.content
 
-    def update_context_file(self, router: LLMRouter) -> Path:
+    def update_context_file(
+        self,
+        router: LLMRouter,
+        tracker_file: str = "2. Project Tracker.md",
+        vault_path: Path | None = None,
+        reference_file: str = "3. Reference.md",
+    ) -> Path:
         """Regenerate and write the AI context file."""
-        summary = self.generate_summary(router)
+        summary = self.generate_summary(
+            router,
+            tracker_file=tracker_file,
+            vault_path=vault_path,
+            reference_file=reference_file,
+        )
         path = write_context_file(
             project_path=self.project.path,
             project_name=self.project.name,

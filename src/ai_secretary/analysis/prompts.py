@@ -21,6 +21,85 @@ Abstract: {abstract}
 IMPORTANT: Reply with ONLY the 3 bullet points above. Be technical and specific. No headings, no extra text.
 """
 
+PAPER_REFERENCE_PROMPT = """\
+Write a structured summary of this paper for a PhD researcher working on: {project_context}
+
+Paper Title: {title}
+Authors: {authors}
+Abstract: {abstract}
+
+{abstract_note}Provide the following sections. Be technical and specific.
+
+## Abstract
+Rewrite the abstract in 2-3 sentences focusing on the core problem and solution. Do not copy verbatim.
+
+## Key Contributions
+- List 2-4 specific contributions. Name concrete things (a new loss function, a dataset, a theorem, etc.).
+
+## Method
+Describe the technical approach in 3-5 sentences. Name specific architectures, algorithms, loss functions, training procedures. Use $inline$ LaTeX if it helps precision.
+
+## Connection to Your Project
+How does this paper relate to the researcher's work? What ideas, techniques, or results could they borrow? Be specific. (2-3 sentences)
+
+## Insight
+One concrete, actionable takeaway for the researcher. What should they do differently after reading this paper? (1-2 sentences)
+
+IMPORTANT: Use markdown formatting. Be concise but technical. No filler.
+FORMATTING: Do NOT use [[wikilinks]]. Reference papers by name only (no brackets, no bold).
+"""
+
+PAPER_SUMMARY_FULL_PROMPT = """\
+Summarize this paper for a PhD researcher working on: {project_context}
+
+Paper Title: {title}
+Authors: {authors}
+
+FULL PAPER TEXT:
+{full_text}
+
+You have access to the full paper. Provide EXACTLY 3 bullet points with richer detail than an abstract-only summary:
+
+- **What**: What is the core contribution or finding? Include the specific problem solved and key result. (1-2 sentences)
+- **How**: What is the key method or approach? Name specific architectures, techniques, loss functions, or algorithms. Mention key design choices. (1-2 sentences)
+- **Relevance**: How does this relate to the researcher's project and what specific techniques or results can they use? (1-2 sentences)
+
+IMPORTANT: Reply with ONLY the 3 bullet points above. Be technical and specific. Leverage details from the full paper that wouldn't appear in the abstract.
+"""
+
+PAPER_REFERENCE_FULL_PROMPT = """\
+Write a structured summary of this paper for a PhD researcher working on: {project_context}
+
+Paper Title: {title}
+Authors: {authors}
+
+FULL PAPER TEXT:
+{full_text}
+
+You have access to the full paper. Provide the following sections with detailed technical content.
+
+## Abstract
+Rewrite the abstract in 2-3 sentences focusing on the core problem and solution. Do not copy verbatim.
+
+## Key Contributions
+- List 3-5 specific contributions. Name concrete things (a new loss function, a dataset, a theorem, an architecture, etc.).
+
+## Method
+Describe the technical approach in 5-8 sentences. Name specific architectures, algorithms, loss functions, training procedures. Include key equations using $inline$ LaTeX. Cover the main pipeline or framework.
+
+## Key Results
+Summarize the main experimental results. Name specific datasets, metrics, and numbers. How does it compare to prior work?
+
+## Connection to Your Project
+How does this paper relate to the researcher's work? What ideas, techniques, or results could they borrow? Be specific. (3-4 sentences)
+
+## Insight
+One concrete, actionable takeaway for the researcher. What should they do differently after reading this paper? (2-3 sentences)
+
+IMPORTANT: Use markdown formatting. Be concise but technical. No filler. Leverage the full paper content for depth.
+FORMATTING: Do NOT use [[wikilinks]]. Reference papers by name only (no brackets, no bold).
+"""
+
 CONNECTION_FINDER_PROMPT = """\
 You are analyzing research connections for the project: {project_name}
 
@@ -65,8 +144,8 @@ AI CONTEXT (persistent summary from previous sessions):
 PROJECT TRACKER (researcher's manual status update):
 {project_tracker}
 
-KEY PROJECT FILES (sorted by relevance):
-{ideas_content}
+PAPER ORGANIZATION (Reference):
+{reference_context}
 
 RECENT ARXIV PAPERS FOUND FOR THIS PROJECT:
 {recent_papers}
@@ -98,11 +177,14 @@ Based on this research context, formulate a precise research problem and mathema
 
 PROJECT: {project_name}
 
-CONTEXT BRIEF:
+RESEARCHER'S AI CONTEXT (the researcher's actual project goals, methods, and status — stay grounded in this):
+{ai_context}
+
+CONTEXT BRIEF (synthesized overview):
 {context_brief}
 
-DETAILED PROJECT NOTES:
-{detailed_notes}
+PAPER ORGANIZATION (Reference):
+{reference_context}
 
 ## Problem Formulation
 Narrow down the broad idea into a precise, well-defined research problem.
@@ -129,6 +211,8 @@ Output: ...
 ```
 
 Be rigorous. Reference specific methods from related work where applicable.
+
+CRITICAL: Stay grounded in the researcher's ACTUAL research direction as described in the AI Context. The formulation must be rooted in the problems and methods the researcher is actively pursuing. Do NOT introduce new research problems or directions that are not described in the AI Context. Build upon what the researcher has already established.
 """
 
 ANALYSIS_STEP3_NOVELTY_PROMPT = """\
@@ -148,13 +232,17 @@ EXISTING WORK IN RESEARCHER'S COLLECTION:
 PREVIOUS ANALYSIS ASSESSMENT:
 {previous_novelty}
 
+PAPER LINKS (use these EXACT link formats when referencing papers):
+{paper_links}
+
 If multiple previous assessments are provided, note the TRAJECTORY of novelty ratings. Is novelty increasing, decreasing, or stable? What specific changes drove the trajectory?
 
 ## Novelty Assessment
 > Rate: [Low / Moderate / Moderate-High / High / Very High]
 
+### Comparison with Existing Work
 For each of the 5+ most relevant existing works:
-- **[Paper/Method Name]**: How does the proposed approach differ? What is the precise delta?
+- [[wikilink|Paper Name]] or [Paper Name](url): How does the proposed approach differ? What is the precise delta?
 
 Identify:
 - What aspects are genuinely novel?
@@ -167,6 +255,13 @@ Identify:
 - Who would use this and why?
 
 Be honest and direct. Don't sugarcoat weaknesses.
+
+FORMATTING RULE — CRITICAL:
+- ONLY reference papers that appear in the PAPER LINKS list above.
+- Copy the EXACT [[link|title]] format from the list. Example: if the list has "[[2023EDGE|EDGE]]", write exactly [[2023EDGE|EDGE]] — do NOT rearrange, add spaces, or modify.
+- The separator between the link and display text is a PIPE character "|", NOT spaces or tabs.
+- For papers NOT in the PAPER LINKS list, just use the plain paper name (no brackets, no bold).
+- NEVER invent [[wikilinks]] for papers not in the list.
 """
 
 ANALYSIS_STEP4_EXPERIMENTS_PROMPT = """\
@@ -182,6 +277,9 @@ NOVELTY ASSESSMENT:
 
 RECENT RELATED PAPERS (potential baselines):
 {recent_papers}
+
+PAPER LINKS (use these EXACT link formats when referencing papers):
+{paper_links}
 
 ## Feasibility Analysis
 - **Data**: What datasets are available? Any collection needed?
@@ -209,6 +307,12 @@ Specific models/papers to compare against, with:
 - Milestones for a go/no-go decision
 
 Be concrete. Name specific datasets, specific baseline papers, specific numbers where possible.
+
+FORMATTING RULE — CRITICAL:
+- ONLY reference papers that appear in the PAPER LINKS list above.
+- Copy the EXACT [[link|title]] format from the list. The separator is a PIPE character "|", NOT spaces or tabs.
+- For papers NOT in the PAPER LINKS list, just use the plain paper name (no brackets, no bold).
+- NEVER invent [[wikilinks]] for papers not in the list.
 """
 
 # Deep mode uses the same multi-step pipeline but with extended token budgets
@@ -218,11 +322,14 @@ Perform a deep mathematical analysis of this research project.
 
 PROJECT: {project_name}
 
-CONTEXT BRIEF:
+RESEARCHER'S AI CONTEXT (the researcher's actual project goals, methods, and status — stay grounded in this):
+{ai_context}
+
+CONTEXT BRIEF (synthesized overview):
 {context_brief}
 
-FULL PROJECT CONTENT:
-{detailed_notes}
+PAPER ORGANIZATION (Reference):
+{reference_context}
 
 ## Problem Formulation
 Define the problem formally. Specify:
@@ -259,6 +366,8 @@ Include computational complexity per step.
 - Potential numerical issues and mitigations
 
 Be extremely rigorous. This should read like a methods section of a top venue paper.
+
+CRITICAL: Stay grounded in the researcher's ACTUAL research direction as described in the AI Context. The formulation must be rooted in the problems and methods the researcher is actively pursuing. Do NOT introduce new research problems or directions that are not described in the AI Context. Build upon what the researcher has already established.
 """
 
 ANALYSIS_STEP5_SUGGESTIONS_PROMPT = """\
@@ -281,6 +390,9 @@ RESEARCHER'S EXISTING REFERENCES (papers they already know):
 
 OPEN RESEARCH QUESTIONS (from Questions.md):
 {open_questions}
+
+PAPER LINKS (use these EXACT link formats when referencing papers):
+{paper_links}
 
 Provide suggestions in these categories:
 
@@ -312,6 +424,12 @@ Prioritized list of 3-5 concrete actions the researcher should take this week:
 
 Be specific. Reference paper names, method names, and concrete technical details.
 Don't repeat what was already said in the analysis — focus on what's MISSING or could be BETTER.
+
+FORMATTING RULE — CRITICAL:
+- ONLY reference papers that appear in the PAPER LINKS list above.
+- Copy the EXACT [[link|title]] format from the list. The separator is a PIPE character "|", NOT spaces or tabs.
+- For papers NOT in the PAPER LINKS list, just use the plain paper name (no brackets, no bold).
+- NEVER invent [[wikilinks]] for papers not in the list.
 """
 
 # Legacy single-shot prompts kept for backward compatibility
@@ -320,7 +438,7 @@ IDEA_ANALYSIS_DEEP_PROMPT = ANALYSIS_STEP2_DEEP_PROMPT
 
 CONTEXT_SUMMARY_PROMPT = """\
 Summarize this research project's current state for future AI context.
-The Idea.md and Progression.md files are provided in full — pay special attention to them.
+The Idea file and Progression files are provided in full — pay special attention to them.
 
 PROJECT: {project_name}
 
@@ -431,6 +549,9 @@ PROPOSED FORMULATION:
 RECENT PAPERS IN THIS AREA:
 {recent_papers}
 
+PAPER LINKS (use these link formats when referencing papers):
+{paper_links}
+
 Provide a structured critique:
 
 ## Critique
@@ -459,6 +580,8 @@ Rate each issue: [Minor / Moderate / Major / Fatal]
 A "Fatal" rating means the approach needs fundamental rethinking.
 
 End with a summary: list the top 3 issues that MUST be addressed.
+
+FORMATTING RULE: Copy the EXACT [[link|title]] format from the PAPER LINKS list. The separator is "|", NOT spaces. For papers not in the list, use the plain name (no brackets, no bold). NEVER invent wikilinks.
 """
 
 ANALYSIS_CRITIQUE_TOUGH_PROMPT = """\
@@ -472,6 +595,9 @@ PROPOSED FORMULATION:
 
 RECENT PAPERS IN THIS AREA:
 {recent_papers}
+
+PAPER LINKS (use these link formats when referencing papers):
+{paper_links}
 
 Tear this apart:
 
@@ -506,6 +632,8 @@ Rate every issue: [Minor / Moderate / Major / Fatal]
 
 End with: "Recommendation: [Strong Reject / Reject / Weak Reject / Borderline / Weak Accept]"
 and a 1-sentence justification.
+
+FORMATTING RULE: Copy the EXACT [[link|title]] format from the PAPER LINKS list. The separator is "|", NOT spaces. For papers not in the list, use the plain name (no brackets, no bold). NEVER invent wikilinks.
 """
 
 ANALYSIS_REFINED_FORMULATION_PROMPT = """\
@@ -578,6 +706,156 @@ Suggest 2-3 specific pivots that preserve the core idea but substantially increa
 ## Recommendation
 Which pivot offers the best novelty/effort tradeoff? Why?
 What is the minimum viable experiment to validate the pivoted approach?
+"""
+
+# ── Iterative Deep Mode: Evidence & Verification Prompts ─────────────
+
+EVIDENCE_TRIAGE_PROMPT = """\
+You are triaging whether the current research formulation needs NEW ArXiv evidence \
+or whether existing vault evidence is sufficient.
+
+PROJECT: {project_name}
+
+FORMULATION (after critique + refinement):
+{formulation}
+
+EXISTING EVIDENCE ALREADY AVAILABLE:
+{existing_evidence}
+
+VAULT SEARCH RESULTS (annotations and notes found):
+{vault_results}
+
+Decide:
+1. Is the vault evidence + previous analysis sufficient to verify the key claims?
+2. Does the formulation make NEW claims that existing evidence doesn't cover?
+
+Output your decision in this EXACT format:
+
+DECISION: VAULT_SUFFICIENT
+or
+DECISION: NEED_ARXIV
+
+REASON: [1-2 sentences explaining why ArXiv is or isn't needed]
+
+If NEED_ARXIV, also provide 3-5 targeted search queries:
+QUERY: [specific arxiv search query targeting an uncovered claim]
+QUERY: [another specific query]
+...
+
+Focus queries on the GAPS — what the vault evidence doesn't cover.
+Do NOT repeat searches that would find papers already in the vault.
+"""
+
+VERIFICATION_RUBRIC_PROMPT = """\
+Score the following research formulation on a 5-criterion rubric.
+
+PROJECT: {project_name}
+
+FORMULATION:
+{formulation}
+
+EVIDENCE DOSSIER (vault + ArXiv evidence gathered):
+{evidence_dossier}
+
+RECENT PAPERS IN THIS AREA:
+{recent_papers}
+
+Score each criterion from 1 to 5:
+
+### 1. Mathematical Rigor (score: ?/5)
+- Are the problem, objective, and algorithm formally defined?
+- Are assumptions stated and justified?
+- Are there gaps in the derivation?
+
+### 2. Novelty Strength (score: ?/5)
+- How clearly differentiated is this from existing work?
+- Is the delta over prior work precisely articulated?
+- Would a reviewer find this sufficiently novel?
+
+### 3. Feasibility (score: ?/5)
+- Can this be implemented with available resources?
+- Are the compute/data requirements realistic?
+- Are failure modes acknowledged?
+
+### 4. Evidence Support (score: ?/5)
+- Are key claims supported by evidence (vault papers, ArXiv results)?
+- Are there unsupported claims that need additional evidence?
+- Does the evidence actually support or contradict the approach?
+
+### 5. Gap Coverage (score: ?/5)
+- Does the formulation address known gaps in the literature?
+- Are the critique points from Round 1 adequately addressed?
+- Is the positioning against related work thorough?
+
+After scoring, provide:
+
+SCORES: [X, X, X, X, X]
+AVERAGE: [average score]
+VERDICT: PASS
+or
+VERDICT: REVISE
+
+PASS if average >= 3.5 and no criterion scores 1.
+REVISE if average < 3.5 or any criterion scores 1.
+
+KEY_ISSUES: [If REVISE, list the 2-3 specific issues that must be fixed]
+"""
+
+EVIDENCE_REFORMULATION_PROMPT = """\
+Re-formulate the research problem incorporating new evidence and verification feedback.
+
+PROJECT: {project_name}
+
+ORIGINAL FORMULATION (after Round 1 critique+refine):
+{formulation}
+
+VERIFICATION FEEDBACK:
+{verification}
+
+EVIDENCE DOSSIER:
+{evidence_dossier}
+
+Instructions:
+1. Address each issue identified in the verification feedback
+2. Incorporate relevant evidence to strengthen weak claims
+3. Improve scores on criteria rated below 3
+4. Mark all changes with > [!evidence] callouts explaining what evidence supports the change
+
+Keep the same structure:
+## Problem Formulation
+## Mathematical Framework
+### Objective Function
+### Key Equations
+### Algorithm
+
+But with ALL verification issues addressed and evidence integrated.
+When referencing vault papers, copy their EXACT [[link|title]] from the evidence dossier.
+Do NOT invent new [[wikilinks]] — only use links that appear in the evidence dossier above.
+"""
+
+LIGHT_VERIFICATION_PROMPT = """\
+Quick re-verification of the revised formulation after Round 2.
+
+PROJECT: {project_name}
+
+REVISED FORMULATION:
+{formulation}
+
+EVIDENCE DOSSIER:
+{evidence_dossier}
+
+Re-score on the same 5 criteria (1-5 each):
+1. Mathematical Rigor: ?/5
+2. Novelty Strength: ?/5
+3. Feasibility: ?/5
+4. Evidence Support: ?/5
+5. Gap Coverage: ?/5
+
+SCORES: [X, X, X, X, X]
+AVERAGE: [average]
+
+Note which criteria improved from Round 1 and which still need work.
+Keep this brief — focus on delta from Round 1.
 """
 
 # ── Research Question Tracking Prompts ───────────────────────────────

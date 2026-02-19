@@ -49,12 +49,17 @@ class ProjectConfig(BaseModel):
 class OutputConfig(BaseModel):
     arxiv_digest_folder: str = "ArXiv_Digest"
     analysis_folder: str = "AI_Analysis"
-    context_file: str = "AI_Context.md"
-    questions_file: str = "Questions.md"
+    context_file: str = "1. AI_Context.md"
+    questions_file: str = "4. Questions.md"
     idea_potential_folder: str = "idea/potential"
     discussion_folder: str = "AI_Discussion"
     template_folder: str = "Template"
-    tracker_file: str = "Project Tracker.md"
+    tracker_file: str = "2. Project Tracker.md"
+    idea_file: str = "0. Idea.md"
+    reference_file: str = "3. Reference.md"
+    todo_file: str = "5. TODO.md"
+    progression_folder: str = "Progression"
+    info_folder: str = "Info"
 
 
 class ScheduleConfig(BaseModel):

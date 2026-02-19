@@ -1,2 +1,2 @@
 [console_scripts]
-ai-secretary = ai_secretary.cli:cli
+namoo-ai = ai_secretary.cli:cli

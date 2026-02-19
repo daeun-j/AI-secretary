@@ -81,15 +81,18 @@ def write_paper_reference(
         "field": paper.categories[:5] if paper.categories else [paper.source],
         "status": "AI-Summarized",
         "relevance": int(paper.relevance_score),
+        "context": "Full_Paper" if paper.full_context else "Abstract_Only",
         "tags": paper_tags,
     }
 
     lines = [_frontmatter(meta)]
 
-    if paper.summary:
+    if paper.detailed_summary:
+        lines.append(paper.detailed_summary)
+    elif paper.summary:
         lines.append(paper.summary)
     else:
-        lines.append(f"# Abstract\n{paper.abstract}\n")
+        lines.append(f"## Abstract\n{paper.abstract}\n")
 
     lines.append("\n")
     output_path.write_text("".join(lines), encoding="utf-8")
@@ -139,7 +142,8 @@ def write_arxiv_digest(
     if highly_relevant:
         lines.append("## Highly Relevant Papers\n\n")
         for p in sorted(highly_relevant, key=lambda x: -x.relevance_score):
-            lines.append(f"### [[{p.filename_stem}|{p.title}]]\n")
+            full_tag = " (Full)" if p.full_context else ""
+            lines.append(f"### [[{p.filename_stem}|{p.title}]]{full_tag}\n")
             lines.append(f"- **Relevance**: {p.relevance_score:.0f}/10\n")
             if p.summary:
                 lines.append(f"- **Summary**:\n")
@@ -201,9 +205,13 @@ def _extract_bullet_summary(summary: str) -> list[str]:
         # Skip markdown headings
         if stripped.startswith("#"):
             continue
-        # Already a bullet point — clean it up
-        if stripped.startswith("- ") or stripped.startswith("* "):
-            point = stripped.lstrip("-* ").strip()
+        # Already a bullet point — strip only the bullet prefix
+        if stripped.startswith("- "):
+            point = stripped[2:].strip()
+            if point and not point.startswith("["):
+                points.append(point)
+        elif stripped.startswith("* "):
+            point = stripped[2:].strip()
             if point and not point.startswith("["):
                 points.append(point)
         # Regular text line — include if substantive
@@ -285,28 +293,30 @@ def write_reference_md(
     project_path: Path,
     organized_content: str,
     project_name: str,
+    reference_file: str = "3. Reference.md",
 ) -> Path:
-    """Write or update the organized Reference.md for a project.
+    """Write or update the organized Reference file for a project.
 
-    If Reference.md already exists, saves to Reference_AI_Draft.md to avoid
-    overwriting the researcher's manual edits. If it doesn't exist, creates
-    Reference.md directly.
+    If the reference file already exists, saves to Reference_AI_Draft.md to
+    avoid overwriting the researcher's manual edits. If it doesn't exist,
+    creates the reference file directly.
 
     Args:
         project_path: Path to the project folder.
         organized_content: LLM-generated organized paper list content.
         project_name: Name of the project.
+        reference_file: Name of the reference file.
 
     Returns:
         Path to the written file.
     """
-    existing_ref = project_path / "Reference.md"
+    existing_ref = project_path / reference_file
 
     if existing_ref.exists():
-        # Don't overwrite user's manual Reference.md
+        # Don't overwrite user's manual reference file
         output_path = project_path / "Reference_AI_Draft.md"
     else:
-        output_path = project_path / "Reference.md"
+        output_path = project_path / reference_file
 
     meta = {
         "type": "ai-reference",
@@ -349,8 +359,14 @@ related_interests: []
 """
 
 
-PROJECT_TEMPLATE = {
-    "Idea.md": """\
+def _build_project_template(
+    idea_file: str = "0. Idea.md",
+    reference_file: str = "3. Reference.md",
+    todo_file: str = "5. TODO.md",
+) -> dict[str, str]:
+    """Build the project template dict with configurable filenames."""
+    return {
+        idea_file: """\
 ---
 type: project-idea
 project: {project_name}
@@ -361,7 +377,7 @@ tags: []
 
 {idea_content}
 """,
-    "Reference.md": """\
+        reference_file: """\
 ---
 type: reference
 project: {project_name}
@@ -371,17 +387,7 @@ tags: []
 # {project_name} - References
 
 """,
-    "Progression.md": """\
----
-type: progression
-project: {project_name}
-created: {date}
-tags: []
----
-# {project_name} - Progression
-
-""",
-    "TODO.md": """\
+        todo_file: """\
 ---
 type: todo
 project: {project_name}
@@ -394,7 +400,11 @@ tags: []
 - [ ] Literature review
 - [ ] Initial experiment design
 """,
-}
+    }
+
+
+# Default template for backward compat
+PROJECT_TEMPLATE = _build_project_template()
 
 
 PROJECT_TRACKER_TEMPLATE = """\
@@ -589,11 +599,17 @@ def write_promoted_project(
     project_name: str,
     idea_content: str = "",
     discussion_content: str = "",
+    idea_file: str = "0. Idea.md",
+    reference_file: str = "3. Reference.md",
+    todo_file: str = "5. TODO.md",
+    tracker_file: str = "2. Project Tracker.md",
+    progression_folder: str = "Progression",
+    info_folder: str = "Info",
 ) -> Path:
     """Create a full project folder structure from a promoted idea.
 
-    Creates: Idea.md (seeded), Reference.md, Progression.md, TODO.md
-    Plus empty ArXiv_Digest/, AI_Analysis/, Reference/ folders.
+    Creates: Idea file (seeded), Reference file, TODO file
+    Plus empty ArXiv_Digest/, AI_Analysis/, Reference/, Progression/, Info/ folders.
     """
     project_dir = vault_path / "Project" / project_name
     if project_dir.exists():
@@ -607,20 +623,21 @@ def write_promoted_project(
     if discussion_content:
         combined_content += f"\n\n---\n\n## Discussion Notes\n\n{discussion_content}\n"
 
-    for filename, template in PROJECT_TEMPLATE.items():
-        content = template.format(
+    template = _build_project_template(idea_file, reference_file, todo_file)
+    for filename, tmpl in template.items():
+        content = tmpl.format(
             project_name=project_name,
             date=date_str,
-            idea_content=combined_content if filename == "Idea.md" else "",
+            idea_content=combined_content if filename == idea_file else "",
         )
         (project_dir / filename).write_text(content, encoding="utf-8")
 
     # Create empty output folders
-    for folder in ["Reference", "ArXiv_Digest", "AI_Analysis"]:
+    for folder in ["Reference", "ArXiv_Digest", "AI_Analysis", progression_folder, info_folder]:
         (project_dir / folder).mkdir(exist_ok=True)
 
     # Create Project Tracker
-    write_project_tracker(project_dir, project_name)
+    write_project_tracker(project_dir, project_name, tracker_file)
 
     # Ensure vault template exists
     write_tracker_template(vault_path)

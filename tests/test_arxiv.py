@@ -60,6 +60,40 @@ def test_build_search_queries():
     assert any("Test Motion Generation" in q for q in queries_fallback)
 
 
+def test_search_arxiv_chat_empty_query():
+    from ai_secretary.arxiv.search import search_arxiv_chat
+
+    # Empty / too-short queries should return empty immediately
+    assert search_arxiv_chat("") == []
+    assert search_arxiv_chat("ab") == []
+    assert search_arxiv_chat("  ") == []
+
+
+def test_search_arxiv_chat_sanitizes_latex():
+    from ai_secretary.arxiv.search import search_arxiv_chat
+
+    # A query that is entirely LaTeX should sanitize to empty and return []
+    assert search_arxiv_chat("$x$") == []
+
+
+def test_arxiv_tag_regex():
+    import re
+
+    text = (
+        "Let me look that up.\n"
+        "<<ARXIV: diffusion models for motion generation>>\n"
+        "<<ARXIV: active inference robotics>>\n"
+        "Some other text <<LOOKUP: SomeOtherPaper>>"
+    )
+    arxiv_queries = re.findall(r'<<ARXIV:\s*(.+?)>>', text)
+    assert len(arxiv_queries) == 2
+    assert arxiv_queries[0] == "diffusion models for motion generation"
+    assert arxiv_queries[1] == "active inference robotics"
+
+    # Ensure LOOKUP is not caught by ARXIV regex
+    assert "SomeOtherPaper" not in arxiv_queries
+
+
 def test_deduplicate():
     from ai_secretary.arxiv.search import deduplicate
 

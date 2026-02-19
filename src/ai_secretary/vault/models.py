@@ -43,8 +43,10 @@ class PaperResult:
     pdf_url: str = ""
     relevance_score: float = 0.0
     summary: str = ""
+    detailed_summary: str = ""
     connection_to_project: str = ""
     source: str = "arxiv"  # "arxiv" or "scholar"
+    full_context: bool = False
 
     @property
     def author_last_name(self) -> str:
@@ -85,6 +87,9 @@ class IdeaAnalysis:
     full_content: str = ""
     critique_text: str = ""
     refined_formulation: str = ""
+    verification_text: str = ""
+    evidence_dossier: str = ""
+    evidence_papers: list[str] = field(default_factory=list)
     mode: str = "standard"  # standard | tough | deep
 
 

@@ -6,7 +6,10 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
-- **Project Tracker** — manually-maintained `Project Tracker.md` per project. The AI reads it (including resolved `[[wikilinks]]`) during analyze, chat, and idea develop. Supports `(Don't Read)` to skip specific links. Phase property in frontmatter (Exploring/Formulating/Implementing/Experimenting/Writing/Paused).
+- **Live ArXiv Search in Chat** — AI can now use `<<ARXIV: query>>` tags during chat, deep chat, and idea develop sessions to search ArXiv for papers not in the vault. Returns top 5 relevance-sorted results (3-year window, no LLM scoring overhead). Works alongside existing `<<LOOKUP>>` and `<<SEARCH>>` tags.
+- **Deep Iterative Analysis** — `--deep` mode now runs a 2-round generate-verify-revise pipeline with active evidence gathering. Smart triage decides if ArXiv search is needed or vault evidence suffices. Rubric-based verification scores on 5 criteria (math rigor, novelty, feasibility, evidence support, gap coverage). Round 2 re-formulation only triggered on REVISE verdict. Up to 12 steps total.
+- **Vault Reorganization + Smart Context** — Files now have numbered prefixes (`0. Idea.md`, `1. AI_Context.md`, etc.). Progression is a folder for daily notes. `Reference.md` loaded in full. AI can use `<<LOOKUP: Paper>>` and `<<SEARCH: query>>` tags for on-demand vault access via qmd semantic search.
+- **Project Tracker** — manually-maintained `2. Project Tracker.md` per project. The AI reads it (including resolved `[[wikilinks]]`) during analyze, chat, and idea develop. Supports `(Don't Read)` to skip specific links. Phase property in frontmatter (Exploring/Formulating/Implementing/Experimenting/Writing/Paused).
 - **Analysis Evolution** — `analyze` now reads 2-3 full previous analyses (no truncation) with structured evolution diffs. Novelty trajectory tracking across analyses.
 - **Iterative Analysis Pipeline** — 8-step pipeline with adversarial critique, refined formulation, conditional novelty pivot. `--tough` flag for NeurIPS reviewer mode.
 - **Deep Chat** — `--deep` flag for adversarial Socratic discussion. Commands: `/challenge`, `/decompose`, `/evidence`, `/idea`.
@@ -43,7 +46,7 @@ ai-secretary papers search -p "Project Name"
 # Update AI memory
 ai-secretary memory update
 
-# Analyze (8-step pipeline)
+# Analyze (8-step pipeline, up to 12 with --deep)
 ai-secretary analyze -p "Project Name"
 
 # Interactive chat
@@ -64,7 +67,7 @@ Raw research ideas start in `Project/idea/potential/`, get developed through adv
 
 `config sync` → `papers search` → `memory update` → `analyze` → `chat` → iterate
 
-Established projects get weekly paper updates, multi-step AI analysis (8 steps with adversarial critique), and interactive research discussion with full project context.
+Established projects get weekly paper updates, multi-step AI analysis (8-12 steps with adversarial critique and iterative evidence-backed verification in deep mode), and interactive research discussion with full project context.
 
 ## Vault Structure
 
@@ -72,10 +75,11 @@ Established projects get weekly paper updates, multi-step AI analysis (8 steps w
 Study/
   Project/
     <ProjectName>/
-      Idea.md, Reference.md, Progression.md, TODO.md
-      Project Tracker.md          ← NEW: you maintain, AI reads
+      0. Idea.md, 1. AI_Context.md, 2. Project Tracker.md
+      3. Reference.md, 4. Questions.md, 5. TODO.md
+      Progression/                ← daily progression notes
+      Info/                       ← miscellaneous files
       Reference/, ArXiv_Digest/, AI_Analysis/, AI_Discussion/
-      AI_Context.md, Questions.md
     idea/
       potential/                  ← raw idea notes
       <InterestName>/             ← interest paper searches
@@ -91,7 +95,7 @@ Study/
 - **Scheduled automation** — launchd/cron for weekly paper search + analysis (config has `schedule` section already)
 - **Zotero auto-add** — automatically import found papers into Zotero library
 - **Cross-project analysis** — find connections between ideas across different projects
-- **Semantic vault search** — use embeddings for smarter paper/note retrieval (qmd integration started)
+- **Enhanced semantic search** — expand qmd integration for more context types (currently used in analyze and chat)
 - **Dashboard view** — terminal UI showing all projects' status, recent papers, open questions at a glance
 - **Paper reading queue** — priority-ranked reading list based on relevance + question overlap
 - **Collaboration mode** — share analysis/discussion exports with co-authors

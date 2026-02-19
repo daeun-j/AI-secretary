@@ -15,26 +15,62 @@ class UsageTracker:
     """Track daily API usage for free tier management."""
     date: date = field(default_factory=date.today)
     gemini_requests: int = 0
-    openai_tokens: int = 0
+    gemini_input_tokens: int = 0
+    gemini_output_tokens: int = 0
+    openai_requests: int = 0
+    openai_input_tokens: int = 0
+    openai_output_tokens: int = 0
 
-    def record_gemini(self) -> None:
+    # Keep legacy properties for backward compat
+    @property
+    def openai_tokens(self) -> int:
+        return self.openai_input_tokens + self.openai_output_tokens
+
+    def record_gemini(self, input_tokens: int = 0, output_tokens: int = 0) -> None:
         self._check_date()
         self.gemini_requests += 1
+        self.gemini_input_tokens += input_tokens
+        self.gemini_output_tokens += output_tokens
 
-    def record_openai(self, tokens: int) -> None:
+    def record_openai(self, tokens: int = 0, input_tokens: int = 0, output_tokens: int = 0) -> None:
         self._check_date()
-        self.openai_tokens += tokens
+        self.openai_requests += 1
+        self.openai_input_tokens += input_tokens
+        self.openai_output_tokens += output_tokens
 
     def _check_date(self) -> None:
         today = date.today()
         if self.date != today:
             self.date = today
             self.gemini_requests = 0
-            self.openai_tokens = 0
+            self.gemini_input_tokens = 0
+            self.gemini_output_tokens = 0
+            self.openai_requests = 0
+            self.openai_input_tokens = 0
+            self.openai_output_tokens = 0
 
     @property
     def gemini_remaining(self) -> int:
         return max(0, 1500 - self.gemini_requests)
+
+    def summary(self) -> str:
+        """Format a concise usage summary string for CLI output."""
+        parts = []
+        if self.gemini_requests > 0:
+            g_total = self.gemini_input_tokens + self.gemini_output_tokens
+            parts.append(
+                f"Gemini: {self.gemini_requests} requests, "
+                f"{g_total:,} tokens ({self.gemini_input_tokens:,} in / {self.gemini_output_tokens:,} out)"
+            )
+        if self.openai_requests > 0:
+            o_total = self.openai_input_tokens + self.openai_output_tokens
+            parts.append(
+                f"OpenAI: {self.openai_requests} requests, "
+                f"{o_total:,} tokens ({self.openai_input_tokens:,} in / {self.openai_output_tokens:,} out)"
+            )
+        if not parts:
+            return "No API calls made"
+        return " | ".join(parts)
 
 
 class LLMRouter:
@@ -117,9 +153,12 @@ class LLMRouter:
 
         # Track usage
         if role_config.provider == "gemini":
-            self.usage.record_gemini()
+            self.usage.record_gemini(response.input_tokens, response.output_tokens)
         else:
-            self.usage.record_openai(response.input_tokens + response.output_tokens)
+            self.usage.record_openai(
+                input_tokens=response.input_tokens,
+                output_tokens=response.output_tokens,
+            )
 
         return response
 
@@ -147,9 +186,10 @@ class LLMRouter:
 
         temp = temperature if temperature is not None else role_config.temperature
 
+        # For chat, put system_prompt first so it takes precedence over persona
         effective_system = persona
         if system_prompt:
-            effective_system = f"{persona}\n\n{system_prompt}" if persona else system_prompt
+            effective_system = f"{system_prompt}\n\n{persona}" if persona else system_prompt
 
         response = client.generate_chat(
             messages=messages,
@@ -159,8 +199,11 @@ class LLMRouter:
         )
 
         if role_config.provider == "gemini":
-            self.usage.record_gemini()
+            self.usage.record_gemini(response.input_tokens, response.output_tokens)
         else:
-            self.usage.record_openai(response.input_tokens + response.output_tokens)
+            self.usage.record_openai(
+                input_tokens=response.input_tokens,
+                output_tokens=response.output_tokens,
+            )
 
         return response

@@ -16,9 +16,17 @@ from ai_secretary.analysis.prompts import (
     ANALYSIS_STEP3_NOVELTY_PROMPT,
     ANALYSIS_STEP4_EXPERIMENTS_PROMPT,
     ANALYSIS_STEP5_SUGGESTIONS_PROMPT,
+    EVIDENCE_REFORMULATION_PROMPT,
+    EVIDENCE_TRIAGE_PROMPT,
+    LIGHT_VERIFICATION_PROMPT,
+    VERIFICATION_RUBRIC_PROMPT,
 )
 from ai_secretary.llm.router import LLMRouter
 from ai_secretary.vault.models import Annotation, IdeaAnalysis, PaperResult, Project
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -335,29 +343,132 @@ def _build_existing_work(project: Project) -> str:
         lines.append(f"- [[{ref}]]")
     for ann in project.annotations[:10]:
         lines.append(
-            f"- {ann.title} ({ann.year}): {ann.content_summary[:100]}"
+            f"- [[{ann.path.stem}|{ann.title}]] ({ann.year}): {ann.content_summary[:100]}"
         )
     return "\n".join(lines) if lines else "(none)"
 
 
+def _extract_valid_stems(paper_links: str) -> dict[str, str]:
+    """Extract stem -> full wikilink mapping from paper_links reference string."""
+    stems: dict[str, str] = {}
+    for match in re.finditer(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", paper_links):
+        stem = match.group(1).strip()
+        display = match.group(2) or stem
+        stems[stem.lower()] = f"[[{stem}|{display}]]"
+    return stems
+
+
+def _sanitize_wikilinks(
+    text: str,
+    valid_stems: dict[str, str],
+) -> str:
+    """Fix malformed or broken wikilinks in LLM output.
+
+    - Fixes pipes missing (spaces instead of |)
+    - Removes wikilinks that don't match any known paper/vault note
+    - Preserves wikilinks that match known stems
+    """
+    def _replace_wikilink(match: re.Match) -> str:
+        full = match.group(1)
+        # Already pipe-separated: [[stem|display]]
+        if "|" in full:
+            stem, display = full.split("|", 1)
+            stem = stem.strip()
+            display = display.strip()
+            if stem.lower() in valid_stems:
+                return valid_stems[stem.lower()]
+            # Stem not known — return plain text
+            return display
+
+        # No pipe — could be malformed (spaces instead of |) or simple [[stem]]
+        content = full.strip()
+
+        # Check direct match first
+        if content.lower() in valid_stems:
+            return valid_stems[content.lower()]
+
+        # Try to match against known stems (the LLM may have appended a
+        # short display name after spaces, e.g. "StemName    ShortName")
+        for known_key, known_link in valid_stems.items():
+            if content.lower().startswith(known_key):
+                return known_link
+            if known_key.startswith(content.lower()):
+                return known_link
+
+        # No match — return plain text (just the content, no brackets)
+        return content
+
+    return re.sub(r"\[\[([^\]]+)\]\]", _replace_wikilink, text)
+
+
+def _build_paper_links_reference(
+    reference_md_content: str,
+    digest_text: str,
+    project: Project,
+    annotations: list[Annotation] | None = None,
+) -> str:
+    """Build a paper name → link format reference for LLM prompts.
+
+    Extracts all known papers from vault (Reference.md, digests, annotations)
+    and formats them as [[wikilink|title]] so the LLM can use proper links
+    instead of **bold** when referencing papers.
+    """
+    links = []
+    seen_stems: set[str] = set()
+
+    # 1. Wikilinks from Reference.md (researcher's organized paper list)
+    if reference_md_content:
+        for match in re.finditer(
+            r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", reference_md_content
+        ):
+            stem = match.group(1).strip()
+            display = match.group(2) or stem
+            if stem not in seen_stems:
+                seen_stems.add(stem)
+                links.append(f"- [[{stem}|{display}]]")
+
+    # 2. Wikilinks from ArXiv digests (recently found papers)
+    if digest_text:
+        for match in re.finditer(
+            r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", digest_text
+        ):
+            stem = match.group(1).strip()
+            display = match.group(2) or stem
+            if stem not in seen_stems:
+                seen_stems.add(stem)
+                links.append(f"- [[{stem}|{display}]]")
+
+    # 3. Annotations (paper annotations in vault)
+    if annotations:
+        for ann in annotations:
+            stem = ann.path.stem
+            if stem not in seen_stems:
+                seen_stems.add(stem)
+                links.append(f"- [[{stem}|{ann.title}]]")
+
+    # 4. Referenced papers from project (catch-all)
+    for ref in project.referenced_papers:
+        if ref not in seen_stems:
+            seen_stems.add(ref)
+            links.append(f"- [[{ref}]]")
+
+    if not links:
+        return "(no paper links available)"
+
+    return "\n".join(links[:60])
+
+
 def _build_reference_context(
     reference_md_content: str,
-    max_chars: int = 4000,
 ) -> str:
-    """Build reference context from Reference.md.
+    """Build reference context from the project's reference file.
 
-    Args:
-        reference_md_content: Raw content of the project's Reference.md file.
-            Contains [[wikilinks]] organized by category with inline notes.
+    Full content without wikilink resolution — same as chat mode.
     """
     if not reference_md_content:
-        return "(no Reference.md found)"
+        return "(no reference file found)"
 
-    parts = []
-    parts.append("### Reference.md (researcher's paper organization)\n")
-    parts.append(reference_md_content[:max_chars])
-
-    return "\n".join(parts)
+    return f"### Reference (researcher's paper organization)\n\n{reference_md_content}"
 
 
 def _extract_novelty_level(novelty_text: str) -> str:
@@ -370,6 +481,305 @@ def _extract_novelty_level(novelty_text: str) -> str:
     if match:
         return match.group(1).strip()
     return "Unknown"
+
+
+# ---------------------------------------------------------------------------
+# Deep mode: Evidence gathering & verification helpers
+# ---------------------------------------------------------------------------
+
+def _clean_qmd_snippet(snippet: str) -> str:
+    """Remove diff markers and other artifacts from qmd search snippets."""
+    lines = snippet.splitlines()
+    cleaned = []
+    for line in lines:
+        stripped = line.strip()
+        # Skip diff headers like "@@ -11,4 @@ ..." or "(10 before, 32 after)"
+        if re.match(r"^@@\s", stripped):
+            continue
+        if re.match(r"^\(\d+\s+before,\s+\d+\s+after\)", stripped):
+            continue
+        # Skip lines that are purely diff metadata
+        if re.match(r"^@@.*@@", stripped):
+            continue
+        cleaned.append(line)
+    return "\n".join(cleaned).strip()
+
+
+def _extract_search_queries(llm_output: str) -> list[str]:
+    """Parse QUERY: ... lines from LLM triage output."""
+    queries = []
+    for line in llm_output.splitlines():
+        line = line.strip()
+        if line.upper().startswith("QUERY:"):
+            query = line[len("QUERY:"):].strip()
+            if query:
+                queries.append(query)
+    return queries
+
+
+def _parse_triage_decision(llm_output: str) -> tuple[bool, str, list[str]]:
+    """Parse triage output into (need_arxiv, reason, queries).
+
+    Returns:
+        (need_arxiv, reason, queries) where need_arxiv is True if NEED_ARXIV.
+    """
+    need_arxiv = False
+    reason = ""
+    queries = []
+
+    for line in llm_output.splitlines():
+        line_stripped = line.strip()
+        if line_stripped.upper().startswith("DECISION:"):
+            decision = line_stripped[len("DECISION:"):].strip().upper()
+            need_arxiv = "NEED_ARXIV" in decision
+        elif line_stripped.upper().startswith("REASON:"):
+            reason = line_stripped[len("REASON:"):].strip()
+        elif line_stripped.upper().startswith("QUERY:"):
+            q = line_stripped[len("QUERY:"):].strip()
+            if q:
+                queries.append(q)
+
+    return need_arxiv, reason, queries
+
+
+def _parse_verification_verdict(text: str) -> tuple[str, str, float]:
+    """Extract PASS/REVISE verdict, scores summary, and average from verification text.
+
+    Returns:
+        (verdict, scores_summary, average)
+    """
+    verdict = "PASS"
+    scores_summary = ""
+    average = 0.0
+
+    for line in text.splitlines():
+        line_stripped = line.strip()
+        if line_stripped.upper().startswith("VERDICT:"):
+            v = line_stripped[len("VERDICT:"):].strip().upper()
+            if "REVISE" in v:
+                verdict = "REVISE"
+            else:
+                verdict = "PASS"
+        elif line_stripped.upper().startswith("SCORES:"):
+            scores_summary = line_stripped
+        elif line_stripped.upper().startswith("AVERAGE:"):
+            try:
+                avg_str = line_stripped[len("AVERAGE:"):].strip().rstrip(".")
+                average = float(avg_str)
+            except ValueError:
+                pass
+
+    return verdict, scores_summary, average
+
+
+def _gather_evidence(
+    formulation: str,
+    project: Project,
+    router: LLMRouter,
+    arxiv_config,
+    known_titles: set[str] | None,
+    vault_path: str | Path | None,
+    vault_name: str | None,
+    project_name: str,
+    cfg,
+    previous_evidence: str,
+    digest_text: str,
+    on_step: callable = None,
+    step_offset: int = 0,
+    total_steps: int = 12,
+) -> tuple[str, list[str], str]:
+    """Smart evidence pipeline: vault search → triage → conditional ArXiv.
+
+    Returns:
+        (dossier_text, evidence_paper_titles, triage_reason, verified_stems)
+    """
+    dossier_parts = []
+    evidence_paper_titles = []
+    triage_reason = ""
+    verified_stems: dict[str, str] = {}  # stem_lower -> [[stem|display]]
+
+    # --- 1. Always search vault first (fast, free) ---
+    vault_results_text = "(no vault search results)"
+    if vault_path:
+        try:
+            from ai_secretary.vault.obsidian_cli import ObsidianCLI
+            ocli = ObsidianCLI(str(vault_path), vault_name=vault_name)
+            if ocli.qmd_available:
+                vault_root = Path(vault_path)
+                # Extract key claims from formulation for targeted search
+                search_queries = [
+                    project_name,
+                    # Use first 200 chars of formulation as search context
+                    formulation[:200],
+                ]
+                vault_hits = []
+                for sq in search_queries:
+                    results = ocli.semantic_search(sq, mode="hybrid", n=10)
+                    for item in results:
+                        item_path = item.get("path", "")
+
+                        # Resolve the actual vault file path
+                        abs_path = None
+                        if item_path:
+                            p = Path(item_path)
+                            if p.is_absolute():
+                                abs_path = p if p.exists() else None
+                            else:
+                                candidate = vault_root / p
+                                abs_path = candidate if candidate.exists() else None
+
+                        # Extract stem for wikilink
+                        stem = ""
+                        if abs_path:
+                            try:
+                                rel = abs_path.relative_to(vault_root)
+                            except ValueError:
+                                rel = abs_path
+                            stem = rel.stem
+                        elif item_path:
+                            stem = Path(item_path).stem
+                        else:
+                            stem = item.get("title", "Unknown")
+
+                        # Get content: try qmd snippet first, fall back to reading file
+                        snippet = item.get("content", item.get("text", item.get("snippet", "")))
+                        if isinstance(snippet, str):
+                            snippet = snippet.strip()[:400]
+
+                        if not snippet and abs_path:
+                            # Read actual file content as fallback
+                            try:
+                                file_text = abs_path.read_text(encoding="utf-8")
+                                # Strip frontmatter
+                                if file_text.startswith("---"):
+                                    end = file_text.find("---", 3)
+                                    if end != -1:
+                                        file_text = file_text[end + 3:].strip()
+                                snippet = file_text[:400]
+                            except OSError:
+                                snippet = ""
+
+                        # Clean diff markers and artifacts from qmd snippets
+                        if snippet:
+                            snippet = _clean_qmd_snippet(snippet)
+
+                        if not snippet:
+                            continue  # Skip entries with no content
+
+                        # Use title from qmd if available, otherwise clean stem
+                        display_title = item.get("title", "") or stem.replace("_", " ")
+
+                        # Only create [[wikilink]] if the file is verified to exist
+                        if abs_path:
+                            vault_hits.append(f"- [[{stem}|{display_title}]]\n\t- {snippet}")
+                            verified_stems[stem.lower()] = f"[[{stem}|{display_title}]]"
+                        else:
+                            vault_hits.append(f"- **{display_title}**\n\t- {snippet}")
+
+                # Deduplicate by stem
+                seen_stems = set()
+                unique_hits = []
+                for h in vault_hits:
+                    # Extract stem from [[stem|...]]
+                    m = re.match(r"- \[\[([^|\]]+)", h)
+                    key = m.group(1) if m else h
+                    if key not in seen_stems:
+                        seen_stems.add(key)
+                        unique_hits.append(h)
+
+                if unique_hits:
+                    vault_results_text = "\n".join(unique_hits[:15])
+                    dossier_parts.append("### Vault Evidence\n" + vault_results_text)
+        except Exception as e:
+            logger.warning(f"Vault search failed during evidence gathering: {e}")
+
+    # --- 2. LLM Triage: do we need ArXiv? ---
+    existing_evidence = previous_evidence
+    if digest_text:
+        existing_evidence += f"\n\nRECENT DIGESTS:\n{digest_text[:2000]}"
+
+    triage_output = router.generate(
+        prompt=EVIDENCE_TRIAGE_PROMPT.format(
+            project_name=project_name,
+            formulation=formulation[:2000],
+            existing_evidence=existing_evidence[:2000],
+            vault_results=vault_results_text[:2000],
+        ),
+        role="evaluator",
+        max_tokens=512,
+    ).content
+
+    need_arxiv, triage_reason, triage_queries = _parse_triage_decision(triage_output)
+
+    # --- 3. Conditional ArXiv search ---
+    if need_arxiv and triage_queries and arxiv_config:
+        try:
+            from ai_secretary.arxiv.search import search_arxiv, deduplicate
+            from ai_secretary.analysis.summarizer import download_and_extract_pdf
+
+            arxiv_papers: list[PaperResult] = []
+            for query in triage_queries[:5]:
+                # Create a temporary project-like config for the query
+                hits = search_arxiv(
+                    project=project,
+                    config=arxiv_config,
+                    main_keywords=[query],
+                )
+                arxiv_papers.extend(hits)
+
+            # Deduplicate against known titles
+            if known_titles:
+                arxiv_papers = deduplicate(arxiv_papers, known_titles)
+
+            # Sort by relevance if scored, else by date
+            arxiv_papers.sort(key=lambda p: -p.relevance_score if p.relevance_score else 0)
+            top_papers = arxiv_papers[:5]
+
+            if top_papers:
+                arxiv_parts = []
+                for p in top_papers:
+                    # Use [title](url) for external ArXiv papers
+                    arxiv_url = f"https://arxiv.org/abs/{p.arxiv_id}" if p.arxiv_id else ""
+                    if arxiv_url:
+                        paper_ref = f"[{p.title}]({arxiv_url})"
+                    else:
+                        paper_ref = p.title
+                    arxiv_parts.append(
+                        f"- {paper_ref} (relevance: {p.relevance_score:.0f}/10)\n"
+                        f"\t- Abstract: {p.abstract[:300]}..."
+                    )
+                    evidence_paper_titles.append(p.title)
+                dossier_parts.append(
+                    "### ArXiv Papers Found\n" + "\n".join(arxiv_parts)
+                )
+
+                # Download top 3 PDFs for full text (no truncation)
+                pdf_parts = []
+                for p in top_papers[:3]:
+                    if p.pdf_url:
+                        full_text = download_and_extract_pdf(p.pdf_url)
+                        if full_text:
+                            arxiv_url = f"https://arxiv.org/abs/{p.arxiv_id}" if p.arxiv_id else ""
+                            paper_ref = f"[{p.title}]({arxiv_url})" if arxiv_url else p.title
+                            pdf_parts.append(
+                                f"- {paper_ref}\n"
+                                f"\t- Full text:\n{full_text}"
+                            )
+                if pdf_parts:
+                    dossier_parts.append(
+                        "### Full Paper Excerpts\n" + "\n".join(pdf_parts)
+                    )
+        except Exception as e:
+            logger.warning(f"ArXiv evidence search failed: {e}")
+            triage_reason += f" (ArXiv search failed: {e})"
+
+    # --- 4. Assemble dossier ---
+    if not dossier_parts:
+        dossier = "(no additional evidence gathered)"
+    else:
+        dossier = "\n\n".join(dossier_parts)
+
+    return dossier, evidence_paper_titles, triage_reason, verified_stems
 
 
 # ---------------------------------------------------------------------------
@@ -390,6 +800,10 @@ def analyze_idea(
     open_questions: str = "",
     tracker_file: str = "Project Tracker.md",
     vault_path: str | Path | None = None,
+    arxiv_config=None,
+    known_titles: set[str] | None = None,
+    vault_name: str | None = None,
+    cfg=None,
 ) -> IdeaAnalysis:
     """Analyze a project's research ideas using a multi-step LLM pipeline.
 
@@ -405,23 +819,39 @@ def analyze_idea(
         reference_md_content: Raw content of <project>/Reference.md.
         on_step: Optional callback(step_name, step_number, total_steps)
                  for progress reporting.
+        arxiv_config: ArxivConfig for deep mode evidence search.
+        known_titles: Known paper titles for deduplication.
+        vault_name: Obsidian vault name for qmd search.
+        cfg: Full Config object for deep mode.
     """
     ann_text = _build_annotations(annotations or project.annotations)
     recent_text = digest_text or "(no recent digests — run 'papers search' first)"
     previous_text, evolution_summary = _read_previous_analysis(project.path, analysis_folder)
     _vault = Path(vault_path) if vault_path else None
     tracker_text = _read_project_tracker(project.path, tracker_file, vault_path=_vault)
-    ideas_content = _sort_and_budget_content(project.raw_content, total_budget=4000)
-    detailed_notes = _build_detailed_notes(project.raw_content, deep=deep)
     existing_work = _build_existing_work(project)
     reference_context = _build_reference_context(reference_md_content)
+    paper_links = _build_paper_links_reference(
+        reference_md_content, digest_text, project, annotations,
+    )
 
-    # Calculate total steps: 8 (with optional pivot step at 6)
-    total_steps = 8
+    # Calculate total steps: 8 standard, up to 12 for deep iterative
+    # Deep adds: evidence gathering, verification, (conditional) round 2 reformulation + re-verify
+    iterative_deep = deep and arxiv_config is not None
+    total_steps = 12 if iterative_deep else 8
     current_step = 0
     max_formulation_tokens = 4096 if deep else 2048
 
+    # Deep mode state
+    evidence_dossier = ""
+    evidence_paper_titles: list[str] = []
+    verification_text = ""
+    triage_reason = ""
+    round2_formulation = ""
+    round2_verification = ""
+
     def _report(step_name: str, step_num: int):
+        nonlocal total_steps
         if on_step:
             on_step(step_name, step_num, total_steps)
 
@@ -435,7 +865,7 @@ def analyze_idea(
         project_name=project.name,
         ai_context=ai_context or "(no persistent context yet)",
         project_tracker=tracker_text,
-        ideas_content=ideas_content,
+        reference_context=reference_context,
         recent_papers=recent_text,
         annotations=ann_text,
         previous_analysis=previous_text,
@@ -456,8 +886,9 @@ def analyze_idea(
     step2_template = ANALYSIS_STEP2_DEEP_PROMPT if deep else ANALYSIS_STEP2_FORMULATION_PROMPT
     step2_prompt = step2_template.format(
         project_name=project.name,
+        ai_context=ai_context or "(no persistent context yet)",
         context_brief=context_brief,
-        detailed_notes=detailed_notes,
+        reference_context=reference_context,
     )
     formulation = router.generate(
         prompt=step2_prompt,
@@ -480,6 +911,7 @@ def analyze_idea(
             project_name=project.name,
             formulation=formulation[:3000],
             recent_papers=recent_text,
+            paper_links=paper_links,
         ),
         role="evaluator",
         temperature=critique_temperature,
@@ -503,6 +935,87 @@ def analyze_idea(
         max_tokens=max_formulation_tokens,
     )
     refined_formulation = step4.content
+
+    # ------------------------------------------------------------------
+    # Steps 4b-4e: Deep Iterative — Evidence, Verification, Round 2
+    #              (only when iterative_deep is True)
+    # ------------------------------------------------------------------
+    if iterative_deep:
+        # Step 4b: Gather evidence (vault + conditional ArXiv)
+        current_step += 1
+        _report("Gathering evidence", current_step)
+
+        evidence_dossier, evidence_paper_titles, triage_reason, vault_evidence_stems = _gather_evidence(
+            formulation=refined_formulation,
+            project=project,
+            router=router,
+            arxiv_config=arxiv_config,
+            known_titles=known_titles,
+            vault_path=vault_path,
+            vault_name=vault_name,
+            project_name=project.name,
+            cfg=cfg,
+            previous_evidence=previous_text,
+            digest_text=digest_text,
+        )
+
+        # Step 4c: Verification rubric
+        current_step += 1
+        _report("Verifying formulation", current_step)
+
+        verification_output = router.generate(
+            prompt=VERIFICATION_RUBRIC_PROMPT.format(
+                project_name=project.name,
+                formulation=refined_formulation[:3000],
+                evidence_dossier=evidence_dossier[:3000],
+                recent_papers=recent_text,
+            ),
+            role="evaluator",
+            max_tokens=2048,
+        ).content
+        verification_text = verification_output
+
+        verdict, scores_summary, avg_score = _parse_verification_verdict(verification_output)
+
+        # Step 4d-4e: Round 2 (conditional on REVISE verdict)
+        round2_formulation = ""
+        round2_verification = ""
+        if verdict == "REVISE":
+            # Step 4d: Re-formulate with evidence
+            current_step += 1
+            _report("Round 2: Re-formulating with evidence", current_step)
+
+            round2_output = router.generate(
+                prompt=EVIDENCE_REFORMULATION_PROMPT.format(
+                    project_name=project.name,
+                    formulation=refined_formulation,
+                    verification=verification_output[:2000],
+                    evidence_dossier=evidence_dossier[:3000],
+                ),
+                role="thinker",
+                max_tokens=4096,
+            ).content
+            round2_formulation = round2_output
+
+            # Use Round 2 formulation for remaining steps
+            refined_formulation = round2_formulation
+
+            # Step 4e: Light re-verification
+            current_step += 1
+            _report("Round 2: Re-verifying", current_step)
+
+            round2_verification = router.generate(
+                prompt=LIGHT_VERIFICATION_PROMPT.format(
+                    project_name=project.name,
+                    formulation=refined_formulation[:3000],
+                    evidence_dossier=evidence_dossier[:2000],
+                ),
+                role="evaluator",
+                max_tokens=1024,
+            ).content
+        else:
+            # PASS — adjust total_steps down since Round 2 is skipped
+            total_steps -= 2
 
     # ------------------------------------------------------------------
     # Step 5: Novelty assessment (evaluator role — uses refined formulation)
@@ -549,6 +1062,7 @@ def analyze_idea(
         recent_papers=recent_text,
         existing_work=existing_work,
         previous_novelty=prev_novelty or "(first analysis)",
+        paper_links=paper_links,
     )
     novelty = router.generate(
         prompt=step5_prompt,
@@ -589,6 +1103,7 @@ def analyze_idea(
         formulation=refined_formulation[:2000],  # Use refined formulation
         novelty=novelty[:1500],
         recent_papers=recent_text,
+        paper_links=paper_links,
     )
     experiments = router.generate(
         prompt=step7_prompt,
@@ -602,8 +1117,9 @@ def analyze_idea(
     current_step += 1
     _report("Generating suggestions", current_step)
 
-    # Include critique context
+    # Include critique + evidence context
     critique_context = f"\nCRITIQUE SUMMARY:\n{critique[:1000]}\n" if critique else ""
+    evidence_context = f"\nEVIDENCE DOSSIER:\n{evidence_dossier[:1500]}\n" if evidence_dossier else ""
     step8_prompt = ANALYSIS_STEP5_SUGGESTIONS_PROMPT.format(
         project_name=project.name,
         formulation=refined_formulation[:2000],  # Use refined formulation
@@ -611,9 +1127,11 @@ def analyze_idea(
         experiments=experiments[:1500],
         reference_context=reference_context,
         open_questions=open_questions or "(no open questions tracked yet)",
+        paper_links=paper_links,
     )
-    # Append critique context
+    # Append critique + evidence context
     step8_prompt += f"\n\nADDITIONAL CONTEXT - KEY WEAKNESSES IDENTIFIED:\n{critique_context}"
+    step8_prompt += evidence_context
 
     suggestions = router.generate(
         prompt=step8_prompt,
@@ -625,9 +1143,10 @@ def analyze_idea(
     # Assemble final output
     # ------------------------------------------------------------------
     critique_mode = "Tough — NeurIPS/ICML Reviewer" if tough else "Constructive"
+    mode_label = "Deep (Iterative)" if iterative_deep else ("Deep" if deep else "Standard")
 
     sections = []
-    sections.append(f"> [!info] Analysis Mode: {'Deep' if deep else 'Standard'} | Critique: {critique_mode}\n")
+    sections.append(f"> [!info] Analysis Mode: {mode_label} | Critique: {critique_mode}\n")
     sections.append(f"## Context Brief\n\n{context_brief}\n")
     sections.append(f"## Problem Formulation (Original)\n\n{formulation}\n")
 
@@ -637,6 +1156,20 @@ def analyze_idea(
     sections.append(f"> [!warning]- Adversarial Critique — {critique_mode}\n>\n{critique_callout}\n")
 
     sections.append(f"## Problem Formulation (Refined)\n\n{refined_formulation}\n")
+
+    # Deep iterative sections: Evidence Dossier + Verification + Round 2
+    if iterative_deep and evidence_dossier:
+        triage_note = f"> [!note] Triage: {triage_reason}\n" if triage_reason else ""
+        sections.append(f"## Evidence Dossier\n{triage_note}\n{evidence_dossier}\n")
+
+    if iterative_deep and verification_text:
+        sections.append(f"## Verification (Round 1)\n\n{verification_text}\n")
+
+    if iterative_deep and round2_formulation:
+        sections.append(f"## Problem Formulation (Round 2)\n\n{round2_formulation}\n")
+        if round2_verification:
+            sections.append(f"## Verification (Round 2)\n\n{round2_verification}\n")
+
     sections.append(f"## Novelty Assessment\n\n{novelty}\n")
 
     if pivot_suggestions:
@@ -648,11 +1181,20 @@ def analyze_idea(
 
     full = "\n".join(sections)
 
+    # Post-process: fix/remove broken wikilinks in LLM-generated output
+    valid_stems = _extract_valid_stems(paper_links)
+    if iterative_deep:
+        valid_stems.update(vault_evidence_stems)
+    full = _sanitize_wikilinks(full, valid_stems)
+
     return IdeaAnalysis(
         project_name=project.name,
         date=datetime.now(),
         full_content=full,
         critique_text=critique,
         refined_formulation=refined_formulation,
+        verification_text=verification_text,
+        evidence_dossier=evidence_dossier,
+        evidence_papers=evidence_paper_titles,
         mode="tough" if tough else ("deep" if deep else "standard"),
     )

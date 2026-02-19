@@ -112,8 +112,9 @@ class VaultReader:
             # Extract references
             project.referenced_papers.extend(extract_wikilinks(body))
 
-            # Extract keywords from Idea.md or Reference.md
-            if md_file.stem.lower() in ("idea", "reference", "ideas"):
+            # Extract keywords from Idea or Reference files (handles numbered prefixes)
+            stem_lower = md_file.stem.lower()
+            if any(kw in stem_lower for kw in ("idea", "reference")):
                 project.keywords.extend(extract_keywords_from_text(body))
                 # Capture ideas as paragraphs starting with specific markers
                 for line in body.splitlines():
