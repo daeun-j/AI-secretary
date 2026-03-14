@@ -87,21 +87,49 @@ class ProjectContext:
                 continue
         return False
 
+    @staticmethod
+    def _extract_phase(project_path: Path, tracker_file: str) -> str:
+        """Extract the phase property from the tracker's YAML frontmatter."""
+        import yaml as _yaml
+
+        tracker_path = project_path / tracker_file
+        if not tracker_path.exists():
+            return "Unknown"
+        try:
+            content = tracker_path.read_text(encoding="utf-8")
+        except OSError:
+            return "Unknown"
+        if not content.startswith("---"):
+            return "Unknown"
+        end = content.find("---", 3)
+        if end == -1:
+            return "Unknown"
+        try:
+            meta = _yaml.safe_load(content[3:end])
+            return meta.get("phase", "Unknown") if isinstance(meta, dict) else "Unknown"
+        except Exception:
+            return "Unknown"
+
     def generate_summary(
         self,
         router: LLMRouter,
         tracker_file: str = "2. Project Tracker.md",
         vault_path: Path | None = None,
         reference_file: str = "3. Reference.md",
-    ) -> str:
+    ) -> tuple[str, str]:
         """Generate AI context summary for the project.
 
         Reads only these files (nothing else):
           1. Idea files (full content, no truncation)
           2. Project Tracker (full content + [[wikilinks]] resolved)
           3. Reference.md (full content, no wikilink resolution)
+
+        Returns (summary_text, phase).
         """
         from ai_secretary.analysis.idea_analyzer import _read_project_tracker
+
+        # Extract phase from tracker frontmatter
+        phase = self._extract_phase(self.project.path, tracker_file)
 
         file_contents = ""
 
@@ -139,6 +167,7 @@ class ProjectContext:
 
         prompt = CONTEXT_SUMMARY_PROMPT.format(
             project_name=self.project.name,
+            phase=phase,
             file_contents=file_contents,
         )
         response = router.generate(
@@ -146,7 +175,7 @@ class ProjectContext:
             role="thinker",
             max_tokens=4096,
         )
-        return response.content
+        return response.content, phase
 
     def update_context_file(
         self,
@@ -156,7 +185,7 @@ class ProjectContext:
         reference_file: str = "3. Reference.md",
     ) -> Path:
         """Regenerate and write the AI context file."""
-        summary = self.generate_summary(
+        summary, phase = self.generate_summary(
             router,
             tracker_file=tracker_file,
             vault_path=vault_path,
@@ -167,6 +196,7 @@ class ProjectContext:
             project_name=self.project.name,
             summary=summary,
             filename=self.context_filename,
+            phase=phase,
         )
         self.record_scan()
         return path

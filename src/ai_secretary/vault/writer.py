@@ -273,7 +273,8 @@ def write_context_file(
     project_path: Path,
     project_name: str,
     summary: str,
-    filename: str = "AI_Context.md",
+    filename: str = "1. AI_Context.md",
+    phase: str = "",
 ) -> Path:
     """Write or update AI context file for a project."""
     output_path = project_path / filename
@@ -281,6 +282,7 @@ def write_context_file(
     meta = {
         "type": "ai-context",
         "project": project_name,
+        "phase": phase or "Unknown",
         "last_updated": date_str,
         "tags": ["ai-generated", "context"],
     }

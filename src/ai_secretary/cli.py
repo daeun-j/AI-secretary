@@ -160,6 +160,47 @@ def config_show(ctx):
         console.print(proj_table)
 
 
+@config.command("chat")
+@click.option("--backend", type=click.Choice(["api", "gemini", "claude"], case_sensitive=False), default=None, help="Set default chat backend")
+@click.option("--evaluate-primary", type=click.Choice(["api", "gemini", "claude"], case_sensitive=False), default=None, help="Set evaluate mode answerer")
+@click.option("--evaluate-secondary", type=click.Choice(["api", "gemini", "claude"], case_sensitive=False), default=None, help="Set evaluate mode critic")
+@click.pass_context
+def config_chat(ctx, backend, evaluate_primary, evaluate_secondary):
+    """Show or change chat backend settings."""
+    from ai_secretary.config import save_config
+    cfg = _get_config(ctx.obj.get("config_path"))
+
+    # If no flags, just show current settings
+    if not any([backend, evaluate_primary, evaluate_secondary]):
+        table = Table(title="Chat Backend Settings")
+        table.add_column("Setting", style="cyan")
+        table.add_column("Value", style="white")
+        table.add_row("Default Backend", cfg.chat.default_backend)
+        table.add_row("Evaluate Primary", cfg.chat.evaluate_primary)
+        table.add_row("Evaluate Secondary", cfg.chat.evaluate_secondary)
+        table.add_row("Claude Tools", ", ".join(cfg.chat.claude_tools[:4]) + "...")
+        table.add_row("Gemini Approval", cfg.chat.gemini_approval_mode)
+        console.print(table)
+        console.print("\n[dim]Change with: ai-secretary config chat --backend claude --evaluate-secondary api[/dim]")
+        return
+
+    # Apply changes
+    changed = []
+    if backend:
+        cfg.chat.default_backend = backend
+        changed.append(f"default_backend → {backend}")
+    if evaluate_primary:
+        cfg.chat.evaluate_primary = evaluate_primary
+        changed.append(f"evaluate_primary → {evaluate_primary}")
+    if evaluate_secondary:
+        cfg.chat.evaluate_secondary = evaluate_secondary
+        changed.append(f"evaluate_secondary → {evaluate_secondary}")
+
+    save_config(cfg, ctx.obj.get("config_path"))
+    for c in changed:
+        console.print(f"  [green]Updated:[/green] {c}")
+
+
 @config.command("sync")
 @click.pass_context
 def config_sync(ctx):
@@ -1718,14 +1759,26 @@ GUIDELINES:
 @click.option("-p", "--project", "project_name", required=True, help="Project name")
 @click.option("--role", default="thinker", help="LLM role to use (default: thinker)")
 @click.option("--deep", is_flag=True, help="Adversarial deep discussion mode")
+@click.option(
+    "--backend",
+    type=click.Choice(["api", "gemini", "claude"], case_sensitive=False),
+    default=None,
+    help="Chat backend (default: from config, usually gemini)",
+)
+@click.option("--evaluate", is_flag=True, help="Dual-AI evaluate mode (primary answers, secondary critiques)")
 @click.pass_context
-def chat(ctx, project_name, role, deep):
+def chat(ctx, project_name, role, deep, backend, evaluate):
     """Interactive research discussion with project context loaded."""
     from ai_secretary.memory.context import ProjectContext
     from rich.markdown import Markdown
 
     cfg = _get_config(ctx.obj.get("config_path"))
-    router = _get_router(cfg)
+    backend_type = backend or cfg.chat.default_backend
+
+    # For API mode, we need the router; for CLI modes we don't
+    router = None
+    if backend_type == "api" or evaluate:
+        router = _get_router(cfg)
     reader = _get_vault_reader(cfg)
 
     # Load project
@@ -1810,6 +1863,131 @@ def chat(ctx, project_name, role, deep):
     has_tracker = not tracker_text.startswith("(no Project Tracker") and not tracker_text.startswith("(Project Tracker exists but")
     tracker_tag = " + tracker" if has_tracker else ""
     console.print(f"  [dim]Context: AI_Context + Reference + recent digests{tracker_tag}[/dim]")
+
+    # -----------------------------------------------------------------------
+    # Route to CLI backends (passthrough or evaluate mode)
+    # -----------------------------------------------------------------------
+    if backend_type != "api" or evaluate:
+        from ai_secretary.chat.backend import create_backend
+        from ai_secretary.chat.context import (
+            prepare_context_file,
+            strip_vault_access_tags,
+        )
+
+        # Load persona for the role
+        persona_text = ""
+        if role in cfg.roles:
+            persona_path = cfg.personas_dir / cfg.roles[role].persona
+            if persona_path.exists():
+                persona_text = persona_path.read_text(encoding="utf-8")
+
+        # Strip API-only vault access tags from system prompt for CLI mode
+        cli_system = strip_vault_access_tags(system)
+
+        if evaluate:
+            # --- Evaluate mode: dual-CLI ---
+            from ai_secretary.chat.evaluate import run_evaluate_mode, EVALUATE_SYSTEM_PROMPT
+
+            primary_type = cfg.chat.evaluate_primary
+            secondary_type = cfg.chat.evaluate_secondary
+
+            # Ensure router exists if any backend is API
+            if "api" in (primary_type, secondary_type) and router is None:
+                router = _get_router(cfg)
+            primary_backend = create_backend(primary_type, cfg, router=router)
+            secondary_backend = create_backend(secondary_type, cfg, router=router)
+
+            # Check availability
+            if not primary_backend.is_available():
+                console.print(f"[red]Error: {primary_type} CLI not found. Install it or use --backend api[/red]")
+                return
+            if not secondary_backend.is_available():
+                console.print(f"[red]Error: {secondary_type} CLI not found. Install it or use --backend api[/red]")
+                return
+
+            # Context files for primary and secondary
+            # Skip CLI vault instructions for API backends
+            primary_context = prepare_context_file(
+                system_prompt=cli_system,
+                persona_text=persona_text,
+                vault_path=cfg.vault_path,
+                project_name=project_name,
+                digest_folder=digest_folder,
+                include_custom_commands=False,
+                include_vault_instructions=(primary_type != "api"),
+            )
+            secondary_context = prepare_context_file(
+                system_prompt=EVALUATE_SYSTEM_PROMPT.format(
+                    project_name=project_name,
+                    ai_context_summary=ai_context[:2000] if ai_context else "(no context)",
+                ),
+                persona_text="",
+                vault_path=cfg.vault_path,
+                project_name=project_name,
+                digest_folder=digest_folder,
+                include_custom_commands=False,
+                include_vault_instructions=(secondary_type != "api"),
+            )
+
+            console.print(f"  [dim]Evaluate: {primary_backend.name} → {secondary_backend.name}[/dim]")
+            console.print(f"  [dim]Commands: /save /clear /exit[/dim]")
+            console.print()
+
+            run_evaluate_mode(
+                primary=primary_backend,
+                secondary=secondary_backend,
+                primary_context_path=primary_context,
+                secondary_context_path=secondary_context,
+                working_dir=Path(cfg.vault_path),
+                project_name=project_name,
+                project_path=project.path,
+                vault_path=Path(cfg.vault_path),
+                ai_context_summary=ai_context[:2000] if ai_context else "",
+                discussion_folder=cfg.output.discussion_folder,
+                console=console,
+            )
+            return
+
+        else:
+            # --- Passthrough mode: single CLI ---
+            from ai_secretary.chat.passthrough import run_passthrough_mode
+
+            cli_backend = create_backend(backend_type, cfg)
+            if not cli_backend.is_available():
+                console.print(f"[red]Error: {backend_type} CLI not found. Install it or use --backend api[/red]")
+                return
+
+            context_path = prepare_context_file(
+                system_prompt=cli_system,
+                persona_text=persona_text,
+                vault_path=cfg.vault_path,
+                project_name=project_name,
+                digest_folder=digest_folder,
+                include_custom_commands=True,
+            )
+
+            console.print(f"  [dim]Backend: {cli_backend.name} CLI (passthrough)[/dim]")
+            console.print(f"  [dim]Commands: /save /exit (others handled by CLI)[/dim]")
+            console.print()
+
+            run_passthrough_mode(
+                backend=cli_backend,
+                system_prompt_path=context_path,
+                working_dir=Path(cfg.vault_path),
+                project_name=project_name,
+                project_path=project.path,
+                vault_path=Path(cfg.vault_path),
+                discussion_folder=cfg.output.discussion_folder,
+                console=console,
+            )
+            return
+
+    # -----------------------------------------------------------------------
+    # API mode (existing behavior) — only reached when backend_type == "api"
+    # -----------------------------------------------------------------------
+    if router is None:
+        router = _get_router(cfg)
+
     console.print(f"  [dim]Commands: /add /challenge /decompose /evidence /idea /save /role /refresh /clear /exit[/dim]")
     console.print()
 
@@ -1818,6 +1996,9 @@ def chat(ctx, project_name, role, deep):
 
     # Conversation loop
     history: list[dict[str, str]] = []
+    conversation_summary: str = ""
+    last_saved_index: int = 0  # tracks how many messages were already saved
+    last_saved_summary: str = ""  # summary at time of last save
     current_role = role
 
     while True:
@@ -1846,9 +2027,19 @@ def chat(ctx, project_name, role, deep):
                 break
 
             elif cmd == "/save":
+                new_messages = history[last_saved_index:]
+                if not new_messages:
+                    console.print("  [dim]No new messages to save.[/dim]")
+                    continue
+                # Summary context for this segment: use summary at save time
+                # minus what was already saved
+                segment_summary = conversation_summary if conversation_summary != last_saved_summary else ""
                 save_path = _save_chat_history(
-                    project.path, project_name, history,
+                    project.path, project_name, new_messages,
+                    conversation_summary=segment_summary,
                 )
+                last_saved_index = len(history)
+                last_saved_summary = conversation_summary
                 console.print(f"  [green]Saved to:[/green] {save_path}")
                 continue
 
@@ -1905,6 +2096,9 @@ def chat(ctx, project_name, role, deep):
 
             elif cmd == "/clear":
                 history.clear()
+                conversation_summary = ""
+                last_saved_index = 0
+                last_saved_summary = ""
                 console.print("  [dim]Conversation cleared.[/dim]")
                 continue
 
@@ -2004,6 +2198,7 @@ def chat(ctx, project_name, role, deep):
             # Commands that requested a response
             if generate_after_command:
                 try:
+                    effective_system = _build_system_with_summary(system, conversation_summary)
                     with Progress(
                         SpinnerColumn(),
                         TextColumn("[progress.description]{task.description}"),
@@ -2014,7 +2209,7 @@ def chat(ctx, project_name, role, deep):
                         response = router.generate_chat(
                             messages=history,
                             role=current_role,
-                            system_prompt=system,
+                            system_prompt=effective_system,
                             max_tokens=4096,
                         )
                     history.append({"role": "assistant", "content": response.content})
@@ -2023,6 +2218,11 @@ def chat(ctx, project_name, role, deep):
                         response.content, project.path, Path(cfg.vault_path), history, console,
                         arxiv_categories=_arxiv_cats,
                     )
+                    # Summarize old turns if history is getting long
+                    conversation_summary, _removed = _maybe_summarize_history(
+                        history, conversation_summary, router, console,
+                    )
+                    last_saved_index = max(0, last_saved_index - _removed)
                     console.print(f"\n[bold blue]AI:[/bold blue]")
                     from rich.markdown import Markdown
                     console.print(Markdown(_latex_to_unicode(response.content)))
@@ -2037,6 +2237,7 @@ def chat(ctx, project_name, role, deep):
 
         # Generate response using native multi-turn
         try:
+            effective_system = _build_system_with_summary(system, conversation_summary)
             with Progress(
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
@@ -2048,7 +2249,7 @@ def chat(ctx, project_name, role, deep):
                     messages=history,
                     role=current_role,
                     max_tokens=4096,
-                    system_prompt=system,
+                    system_prompt=effective_system,
                 )
 
             assistant_msg = response.content
@@ -2059,6 +2260,12 @@ def chat(ctx, project_name, role, deep):
                 assistant_msg, project.path, Path(cfg.vault_path), history, console,
                 arxiv_categories=_arxiv_cats,
             )
+
+            # Summarize old turns if history is getting long
+            conversation_summary, _removed = _maybe_summarize_history(
+                history, conversation_summary, router, console,
+            )
+            last_saved_index = max(0, last_saved_index - _removed)
 
             # Render as markdown in terminal (use /save to export raw markdown)
             console.print()
@@ -2235,10 +2442,83 @@ def _process_ai_lookup_requests(
     return count
 
 
+def _maybe_summarize_history(
+    history: list[dict[str, str]],
+    conversation_summary: str,
+    router,
+    console: Console,
+    keep_recent: int = 10,
+) -> tuple[str, int]:
+    """Summarize old conversation turns when history grows too long.
+
+    Keeps the most recent ``keep_recent`` messages (default 10 = 5 turns)
+    verbatim and compresses older messages into a rolling summary using the
+    cheap ``summarizer`` role (Gemini Flash).
+
+    Returns (updated_summary, num_messages_removed).  Mutates *history*
+    in-place by removing the summarized messages.
+    """
+    if len(history) <= keep_recent:
+        return conversation_summary, 0
+
+    # Messages to summarize (everything except the most recent ones)
+    num_to_remove = len(history) - keep_recent
+    old_messages = history[:num_to_remove]
+
+    old_text = "\n".join(
+        f"{'User' if m['role'] == 'user' else 'AI'}: {m['content']}"
+        for m in old_messages
+    )
+
+    previous = (
+        f"Previous conversation summary:\n{conversation_summary}\n\n"
+        if conversation_summary else ""
+    )
+
+    prompt = (
+        f"{previous}"
+        "Summarize the following conversation concisely, preserving:\n"
+        "- Key topics discussed and conclusions reached\n"
+        "- Important decisions or insights\n"
+        "- Specific papers, methods, or ideas mentioned (keep [[wikilinks]])\n"
+        "- Open questions or unresolved points\n\n"
+        f"Conversation to summarize:\n{old_text}\n\n"
+        "Write a concise summary (3-5 paragraphs max). "
+        "Do NOT use headers or bullet lists — use flowing prose."
+    )
+
+    try:
+        response = router.generate(prompt, role="summarizer", max_tokens=1024)
+        # Trim history in-place
+        del history[:num_to_remove]
+        summarized_turns = len([m for m in old_messages if m["role"] == "user"])
+        console.print(
+            f"  [dim](Summarized {summarized_turns} older turns to save tokens)[/dim]"
+        )
+        return response.content, num_to_remove
+    except Exception as e:
+        console.print(f"  [dim yellow]Summary skipped: {e}[/dim yellow]")
+        return conversation_summary, 0
+
+
+def _build_system_with_summary(system: str, conversation_summary: str) -> str:
+    """Inject conversation summary into the system prompt."""
+    if not conversation_summary:
+        return system
+    return (
+        f"{system}\n\n"
+        "## Previous Conversation Summary\n"
+        "The following is a summary of earlier turns in this conversation "
+        "(the recent messages are provided verbatim):\n\n"
+        f"{conversation_summary}"
+    )
+
+
 def _save_chat_history(
     project_path: Path,
     project_name: str,
     history: list[dict[str, str]],
+    conversation_summary: str = "",
 ) -> Path:
     """Save chat conversation as markdown to the project folder."""
     from datetime import datetime
@@ -2261,6 +2541,12 @@ def _save_chat_history(
 
     lines = [f"---\n{yaml.dump(meta, default_flow_style=False, sort_keys=False)}---\n\n"]
     lines.append(f"# Research Discussion - {project_name}\n\n")
+
+    if conversation_summary:
+        lines.append("> [!note] Conversation Summary (earlier turns)\n")
+        for para in conversation_summary.split("\n"):
+            lines.append(f"> {para}\n")
+        lines.append("\n---\n\n")
 
     for msg in history:
         if msg["role"] == "user":
@@ -3341,15 +3627,22 @@ def idea_new(ctx, name):
 @idea.command("develop")
 @click.argument("name")
 @click.option("--role", default="thinker", help="LLM role to use")
+@click.option(
+    "--backend",
+    type=click.Choice(["api", "gemini", "claude"], case_sensitive=False),
+    default=None,
+    help="Chat backend (default: from config)",
+)
 @click.pass_context
-def idea_develop(ctx, name, role):
+def idea_develop(ctx, name, role, backend):
     """Launch an adversarial chat session to develop an idea."""
     from rich.markdown import Markdown
 
     cfg = _get_config(ctx.obj.get("config_path"))
     vault_path = Path(cfg.vault_path)
     reader = _get_vault_reader(cfg)
-    router = _get_router(cfg)
+    backend_type = backend or cfg.chat.default_backend
+    router = _get_router(cfg) if backend_type == "api" else None
 
     # Read idea note
     try:
@@ -3414,9 +3707,55 @@ def idea_develop(ctx, name, role):
 
     console.print(f"\n[bold cyan]Idea Development Session: {name}[/bold cyan]")
     console.print(f"[dim]Status: {idea_note.status} | Tags: {', '.join(idea_note.tags) if idea_note.tags else 'none'}[/dim]")
+
+    # Route to CLI backend if not API
+    if backend_type != "api":
+        from ai_secretary.chat.backend import create_backend
+        from ai_secretary.chat.context import prepare_context_file, strip_vault_access_tags
+        from ai_secretary.chat.passthrough import run_passthrough_mode
+
+        cli_backend = create_backend(backend_type, cfg)
+        if not cli_backend.is_available():
+            console.print(f"[red]Error: {backend_type} CLI not found. Use --backend api[/red]")
+            return
+
+        persona_text = ""
+        if role in cfg.roles:
+            persona_path = cfg.personas_dir / cfg.roles[role].persona
+            if persona_path.exists():
+                persona_text = persona_path.read_text(encoding="utf-8")
+
+        context_path = prepare_context_file(
+            system_prompt=strip_vault_access_tags(system),
+            persona_text=persona_text,
+            vault_path=cfg.vault_path,
+            project_name=name,
+            digest_folder=cfg.output.arxiv_digest_folder,
+            include_custom_commands=True,
+        )
+
+        console.print(f"[dim]Backend: {cli_backend.name} CLI (passthrough)[/dim]")
+        console.print("[dim]Commands: /save /exit (others handled by CLI)[/dim]\n")
+
+        run_passthrough_mode(
+            backend=cli_backend,
+            system_prompt_path=context_path,
+            working_dir=vault_path,
+            project_name=name,
+            project_path=vault_path / "Project" / "idea",
+            vault_path=vault_path,
+            discussion_folder=cfg.output.discussion_folder,
+            console=console,
+        )
+        return
+
+    # API mode (existing behavior)
+    if router is None:
+        router = _get_router(cfg)
     console.print("[dim]Commands: /promote, /save, /refresh, /clear, /help, /exit[/dim]\n")
 
     history = []
+    conversation_summary: str = ""
 
     while True:
         try:
@@ -3438,6 +3777,7 @@ def idea_develop(ctx, name, role):
             break
         elif cmd == "/clear":
             history.clear()
+            conversation_summary = ""
             console.print("[dim]Conversation cleared.[/dim]")
             continue
         elif cmd == "/help":
@@ -3529,10 +3869,11 @@ def idea_develop(ctx, name, role):
         history.append({"role": "user", "content": user_input})
 
         try:
+            effective_system = _build_system_with_summary(system, conversation_summary)
             response = router.generate_chat(
                 messages=history,
                 role=role,
-                system_prompt=system,
+                system_prompt=effective_system,
                 max_tokens=4096,
             )
             history.append({"role": "assistant", "content": response.content})
@@ -3540,6 +3881,10 @@ def idea_develop(ctx, name, role):
             _process_ai_lookup_requests(
                 response.content, vault_path / "Project" / "idea", vault_path, history, console,
                 arxiv_categories=cfg.arxiv.default_categories,
+            )
+            # Summarize old turns if history is getting long
+            conversation_summary, _ = _maybe_summarize_history(
+                history, conversation_summary, router, console,
             )
             console.print(f"\n[bold blue]AI:[/bold blue]")
             console.print(Markdown(_latex_to_unicode(response.content)))

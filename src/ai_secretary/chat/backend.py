@@ -1,0 +1,316 @@
+"""Chat backend abstraction — API, Gemini CLI, and Claude CLI."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+
+
+class BackendType(Enum):
+    API = "api"
+    GEMINI = "gemini"
+    CLAUDE = "claude"
+
+
+@dataclass
+class CLIResponse:
+    """Response from a CLI backend invocation."""
+    content: str
+    session_id: str | None = None
+    cost_usd: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    model: str = ""
+    raw_json: dict = field(default_factory=dict)
+
+
+class ChatBackend(ABC):
+    """Abstract base for chat backends."""
+
+    name: str = ""
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """Check if this backend is installed and usable."""
+        ...
+
+    @abstractmethod
+    def build_interactive_cmd(
+        self,
+        system_prompt_path: Path,
+        working_dir: Path,
+    ) -> list[str]:
+        """Build the command list for interactive (passthrough) mode.
+
+        Returns the command + args to launch. Environment variables are
+        handled separately via ``get_env()``.
+        """
+        ...
+
+    @abstractmethod
+    def get_env(self, system_prompt_path: Path) -> dict[str, str]:
+        """Return extra environment variables needed for this backend."""
+        ...
+
+    @abstractmethod
+    def send_message(
+        self,
+        prompt: str,
+        system_prompt_path: Path,
+        working_dir: Path,
+        session_id: str | None = None,
+    ) -> CLIResponse:
+        """Send a single message in non-interactive (-p) mode.
+
+        Used by evaluate mode. Returns parsed response.
+        """
+        ...
+
+
+# ---------------------------------------------------------------------------
+# Gemini CLI backend
+# ---------------------------------------------------------------------------
+
+class GeminiCLIBackend(ChatBackend):
+    """Backend using the ``gemini`` CLI."""
+
+    name = "Gemini"
+
+    def __init__(self, approval_mode: str = "yolo") -> None:
+        self.approval_mode = approval_mode
+
+    def is_available(self) -> bool:
+        return shutil.which("gemini") is not None
+
+    def build_interactive_cmd(
+        self,
+        system_prompt_path: Path,
+        working_dir: Path,
+    ) -> list[str]:
+        cmd = ["gemini"]
+        if self.approval_mode:
+            cmd += ["--approval-mode", self.approval_mode]
+        return cmd
+
+    def get_env(self, system_prompt_path: Path) -> dict[str, str]:
+        env = os.environ.copy()
+        env["GEMINI_SYSTEM_MD"] = str(system_prompt_path)
+        return env
+
+    def send_message(
+        self,
+        prompt: str,
+        system_prompt_path: Path,
+        working_dir: Path,
+        session_id: str | None = None,
+    ) -> CLIResponse:
+        cmd = [
+            "gemini", "-p", prompt,
+            "--output-format", "json",
+        ]
+        if self.approval_mode:
+            cmd += ["--approval-mode", self.approval_mode]
+        if session_id:
+            cmd += ["--resume", session_id]
+
+        env = self.get_env(system_prompt_path)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True,
+            cwd=working_dir, env=env, timeout=300,
+        )
+        return self._parse_response(result)
+
+    @staticmethod
+    def _parse_response(result: subprocess.CompletedProcess) -> CLIResponse:
+        """Parse Gemini CLI JSON output."""
+        text = result.stdout.strip()
+        if not text:
+            return CLIResponse(
+                content=result.stderr.strip() or "(no response)",
+            )
+        # Try JSON parse
+        try:
+            data = json.loads(text)
+            return CLIResponse(
+                content=data.get("response", data.get("text", text)),
+                session_id=str(data.get("session", {}).get("id", "")),
+                raw_json=data,
+            )
+        except (json.JSONDecodeError, TypeError):
+            # Fallback: treat entire output as plain text
+            return CLIResponse(content=text)
+
+
+# ---------------------------------------------------------------------------
+# Claude CLI backend
+# ---------------------------------------------------------------------------
+
+class ClaudeCLIBackend(ChatBackend):
+    """Backend using the ``claude`` CLI (Claude Code)."""
+
+    name = "Claude"
+
+    def __init__(
+        self,
+        tools: list[str] | None = None,
+    ) -> None:
+        self.tools = tools or [
+            "WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep",
+        ]
+
+    def is_available(self) -> bool:
+        return shutil.which("claude") is not None
+
+    def build_interactive_cmd(
+        self,
+        system_prompt_path: Path,
+        working_dir: Path,
+    ) -> list[str]:
+        cmd = [
+            "claude",
+            "--system-prompt-file", str(system_prompt_path),
+        ]
+        if self.tools:
+            cmd += ["--allowedTools", ",".join(self.tools)]
+        return cmd
+
+    def get_env(self, system_prompt_path: Path) -> dict[str, str]:
+        return os.environ.copy()
+
+    def send_message(
+        self,
+        prompt: str,
+        system_prompt_path: Path,
+        working_dir: Path,
+        session_id: str | None = None,
+    ) -> CLIResponse:
+        cmd = [
+            "claude", "-p", prompt,
+            "--system-prompt-file", str(system_prompt_path),
+            "--output-format", "json",
+        ]
+        if self.tools:
+            cmd += ["--allowedTools", ",".join(self.tools)]
+        if session_id:
+            cmd += ["--resume", session_id]
+
+        result = subprocess.run(
+            cmd, capture_output=True, text=True,
+            cwd=working_dir, timeout=300,
+        )
+        return self._parse_response(result)
+
+    @staticmethod
+    def _parse_response(result: subprocess.CompletedProcess) -> CLIResponse:
+        """Parse Claude CLI JSON output."""
+        text = result.stdout.strip()
+        if not text:
+            return CLIResponse(
+                content=result.stderr.strip() or "(no response)",
+            )
+        try:
+            data = json.loads(text)
+            return CLIResponse(
+                content=data.get("result", text),
+                session_id=data.get("session_id", ""),
+                cost_usd=data.get("cost_usd") or data.get("total_cost_usd"),
+                input_tokens=data.get("input_tokens", 0),
+                output_tokens=data.get("output_tokens", 0),
+                model=data.get("model", ""),
+                raw_json=data,
+            )
+        except (json.JSONDecodeError, TypeError):
+            return CLIResponse(content=text)
+
+
+# ---------------------------------------------------------------------------
+# API backend (wraps LLMRouter for use in evaluate mode)
+# ---------------------------------------------------------------------------
+
+class APIBackend(ChatBackend):
+    """Backend that wraps the existing LLMRouter for evaluate mode.
+
+    This allows the API (Gemini/OpenAI SDKs) to participate as a primary
+    or secondary in evaluate mode alongside CLI backends.
+    """
+
+    name = "API"
+
+    def __init__(self, router=None, role: str = "evaluator") -> None:
+        self._router = router
+        self._role = role
+        self._history: list[dict[str, str]] = []
+
+    def is_available(self) -> bool:
+        return self._router is not None
+
+    def build_interactive_cmd(self, system_prompt_path, working_dir):
+        raise NotImplementedError("API backend does not support interactive mode")
+
+    def get_env(self, system_prompt_path):
+        return os.environ.copy()
+
+    def send_message(
+        self,
+        prompt: str,
+        system_prompt_path: Path,
+        working_dir: Path,
+        session_id: str | None = None,
+    ) -> CLIResponse:
+        system_text = ""
+        if system_prompt_path and system_prompt_path.exists():
+            system_text = system_prompt_path.read_text(encoding="utf-8")
+
+        self._history.append({"role": "user", "content": prompt})
+
+        response = self._router.generate_chat(
+            messages=self._history,
+            role=self._role,
+            system_prompt=system_text,
+            max_tokens=4096,
+        )
+
+        self._history.append({"role": "assistant", "content": response.content})
+
+        return CLIResponse(
+            content=response.content,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Factory
+# ---------------------------------------------------------------------------
+
+def create_backend(backend_type: str, cfg=None, router=None) -> ChatBackend:
+    """Create a chat backend from type string.
+
+    Args:
+        backend_type: One of "api", "gemini", "claude".
+        cfg: Optional Config object for backend-specific settings.
+        router: LLMRouter instance (required for "api" backend).
+    """
+    bt = backend_type.lower()
+    if bt == "gemini":
+        approval = "yolo"
+        if cfg and hasattr(cfg, "chat"):
+            approval = getattr(cfg.chat, "gemini_approval_mode", "yolo")
+        return GeminiCLIBackend(approval_mode=approval)
+    elif bt == "claude":
+        tools = None
+        if cfg and hasattr(cfg, "chat"):
+            tools = getattr(cfg.chat, "claude_tools", None)
+        return ClaudeCLIBackend(tools=tools)
+    elif bt == "api":
+        if router is None:
+            raise ValueError("API backend requires a router instance")
+        role = "evaluator"
+        return APIBackend(router=router, role=role)
+    else:
+        raise ValueError(f"Unknown backend type: {backend_type!r}")

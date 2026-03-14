@@ -62,6 +62,17 @@ class OutputConfig(BaseModel):
     info_folder: str = "Info"
 
 
+class ChatConfig(BaseModel):
+    """Configuration for chat backends."""
+    default_backend: str = "claude"       # "api", "gemini", "claude"
+    evaluate_primary: str = "claude"      # answerer in evaluate mode
+    evaluate_secondary: str = "api"       # critic in evaluate mode
+    claude_tools: list[str] = Field(
+        default_factory=lambda: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep"]
+    )
+    gemini_approval_mode: str = "yolo"    # auto-approve tools in Gemini CLI
+
+
 class ScheduleConfig(BaseModel):
     papers_search: str | None = "monday 09:00"
     idea_analysis: str | None = None
@@ -88,6 +99,7 @@ class Config(BaseModel):
     projects: dict[str, ProjectConfig] = Field(default_factory=dict)
     interests: dict[str, InterestConfig] = Field(default_factory=dict)
     output: OutputConfig = Field(default_factory=OutputConfig)
+    chat: ChatConfig = Field(default_factory=ChatConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
 
     @property

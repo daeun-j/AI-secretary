@@ -441,6 +441,7 @@ Summarize this research project's current state for future AI context.
 The Idea file and Progression files are provided in full — pay special attention to them.
 
 PROJECT: {project_name}
+PHASE: {phase}
 
 PROJECT FILES:
 {file_contents}
@@ -448,10 +449,21 @@ PROJECT FILES:
 Create a thorough summary covering:
 1. **Research Goal**: What is this project trying to achieve?
 2. **Key Methods**: What approaches are being explored?
-3. **Current Status**: Where is the project right now? What has been tried?
+3. **Current Phase & Status**: The project is in the **{phase}** phase. Describe what this means concretely — what has been accomplished, what is actively being worked on, and what remains before the next phase.
 4. **Open Questions**: What needs to be resolved?
 5. **Related Work**: Key papers and how they relate
 6. **Progression**: How has the project evolved over time? Key milestones and pivots.
+
+PHASE-SPECIFIC GUIDANCE:
+- Exploring: Focus on breadth of ideas, gaps in literature, potential directions
+- Formulating: Focus on problem formalization, mathematical framework, hypotheses
+- Implementing: Focus on architecture decisions, technical challenges, code status
+- Experimenting: Focus on experiment design, baselines, metrics, preliminary results
+- Writing: Focus on narrative, contributions, positioning, missing experiments
+- Under Review: Focus on reviewer concerns, rebuttals, weaknesses to address
+- Revising: Focus on what changed, what reviewers asked for, remaining revisions
+- Done: Focus on final contributions, impact, and future work directions
+- Paused: Note why paused and what would be needed to resume
 
 Be specific and technical. Use proper notation where appropriate.
 Aim for around 1500 words — be thorough but concise.

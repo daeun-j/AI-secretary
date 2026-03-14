@@ -133,6 +133,21 @@ The analyzer reads:
 - **Connections**: Papers linked via `[[wikilinks]]`, description and confidence as indented bullets
 - **Related Papers** (5-6/10): Title as `[[wikilink]]`, relevance score, bullet-point summary
 
+### CLI Chat Backends
+Three backends available for `chat` and `idea develop`:
+- `gemini` (default) — Gemini CLI; subscription-based, no per-token cost; passthrough mode with project context injected via system prompt
+- `claude` — Claude CLI; same passthrough approach
+- `api` — Original API mode; uses role-based LLM routing with `<<LOOKUP>>`/`<<SEARCH>>`/`<<ARXIV>>` tags
+
+Passthrough mode: the CLI subprocess runs interactively; project context is injected as a system prompt. The CLI's built-in web search, file reading, and code execution tools replace the manual tag system used in `api` mode.
+
+Evaluate mode (`--evaluate`): primary backend answers in `-p` (print/non-interactive) mode, secondary backend critiques the answer, both shown side by side. Configure with `chat.evaluate_primary` and `chat.evaluate_secondary` in config.
+
+Config keys (`chat:` section in config.yaml):
+- `chat.default_backend` — default backend for chat and idea develop (default: `gemini`)
+- `chat.evaluate_primary` — backend that answers in evaluate mode (default: `gemini`)
+- `chat.evaluate_secondary` — backend that critiques in evaluate mode (default: `claude`)
+
 ### Relevance Scoring
 - LLM-based (searcher role / Gemini Flash)
 - Each paper scored 0-10 against project context (name, keywords, ideas)
@@ -167,9 +182,21 @@ ai-secretary analyze --deep                          # Deep mode (iterative, up 
 
 ai-secretary chat -p "Project Name"                  # Interactive discussion with context
 ai-secretary chat -p "Project Name" --role evaluator  # Use specific LLM role
+ai-secretary chat -p "Project Name" --backend gemini  # Gemini CLI (default)
+ai-secretary chat -p "Project Name" --backend claude  # Claude CLI
+ai-secretary chat -p "Project Name" --backend api     # API mode (original)
+ai-secretary chat -p "Project Name" --evaluate        # Dual-AI evaluate mode
+ai-secretary chat -p "Project Name" --evaluate --deep # Deep + evaluate
 
 ai-secretary memory show                             # Show AI context
 ai-secretary memory update                           # Refresh context from vault
+
+ai-secretary idea list                               # List all ideas
+ai-secretary idea new "name"                         # Create new idea note
+ai-secretary idea develop "name"                     # Adversarial chat to develop idea
+ai-secretary idea promote "name" -n "Project"        # Promote with full automation
+ai-secretary idea promote "name" -n "P" --no-search  # Skip paper search
+ai-secretary idea promote "name" -n "P" --no-auto    # Skip all automation
 ```
 
 ## User's Obsidian Vault Structure
@@ -208,6 +235,7 @@ Study/
 - Per-query try/except in search to handle API errors gracefully
 - Paper tags are extracted from title keywords (not ArXiv categories like cs.CV)
 - `PaperResult.source` field: `"arxiv"` or `"scholar"`
+- When adding or modifying CLI commands/features, always update `FUNCTIONS.md` (detailed reference), `README.md` (What's New + workflow summaries), and `CLAUDE.md` (CLI Commands section + any architecture changes)
 
 ## Known Issues / Future Work
 

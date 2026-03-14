@@ -6,6 +6,9 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
+- **CLI Chat Backends** — `chat` and `idea develop` now support Gemini CLI and Claude CLI as backends via `--backend gemini|claude|api`. Default: Gemini CLI (subscription-based, no per-token cost). Built-in web search, file reading, and code execution replace `<<LOOKUP>>`/`<<SEARCH>>`/`<<ARXIV>>` tags. Configure default in `chat:` section of config.
+- **Evaluate Mode** — `chat --evaluate` enables dual-AI mode where one AI answers and another critiques. Default: Gemini answers, Claude evaluates. Shows answer + evaluation side by side. Supports `/save` for conversation export.
+- **Automated Idea Promotion** — `idea promote` now auto-extracts keywords (via LLM) to `config.yaml`, runs literature search (3-year ArXiv + Scholar), and generates `1. AI_Context.md`. Skip with `--no-auto`. Also works via `/promote` in `idea develop` (includes discussion context).
 - **Live ArXiv Search in Chat** — AI can now use `<<ARXIV: query>>` tags during chat, deep chat, and idea develop sessions to search ArXiv for papers not in the vault. Returns top 5 relevance-sorted results (3-year window, no LLM scoring overhead). Works alongside existing `<<LOOKUP>>` and `<<SEARCH>>` tags.
 - **Deep Iterative Analysis** — `--deep` mode now runs a 2-round generate-verify-revise pipeline with active evidence gathering. Smart triage decides if ArXiv search is needed or vault evidence suffices. Rubric-based verification scores on 5 criteria (math rigor, novelty, feasibility, evidence support, gap coverage). Round 2 re-formulation only triggered on REVISE verdict. Up to 12 steps total.
 - **Vault Reorganization + Smart Context** — Files now have numbered prefixes (`0. Idea.md`, `1. AI_Context.md`, etc.). Progression is a folder for daily notes. `Reference.md` loaded in full. AI can use `<<LOOKUP: Paper>>` and `<<SEARCH: query>>` tags for on-demand vault access via qmd semantic search.
@@ -59,9 +62,9 @@ See [FUNCTIONS.md](FUNCTIONS.md) for the complete command reference and workflow
 
 ### Idea Track
 
-`papers interests` → `idea new` → `idea develop` → `idea promote` → becomes a project
+`papers interests` → `idea new` → `idea develop` → `idea promote` → auto: keywords + papers + context
 
-Raw research ideas start in `Project/idea/potential/`, get developed through adversarial Socratic chat with ArXiv context, then promoted to full projects with structured folders.
+Raw research ideas start in `Project/idea/potential/`, get developed through adversarial Socratic chat with ArXiv context, then promoted to full projects with automated keyword extraction, literature search, and AI context generation.
 
 ### Project Track
 
@@ -96,7 +99,8 @@ Study/
 - **Zotero auto-add** — automatically import found papers into Zotero library
 - **Cross-project analysis** — find connections between ideas across different projects
 - **Enhanced semantic search** — expand qmd integration for more context types (currently used in analyze and chat)
-- **Dashboard view** — terminal UI showing all projects' status, recent papers, open questions at a glance
+- **Web dashboard** — local FastAPI web UI for discoverability and overview. Project cards showing phase/last-search/last-analysis/staleness. One-click buttons for all commands (no need to remember CLI flags). History timeline of papers found, analyses run, questions added. At-a-glance indicators for which projects need attention. Complements CLI and Obsidian rather than replacing them
+- **Menu bar daemon** — lightweight macOS menu bar app (via `rumps`) that runs scheduled tasks in the background and sends native macOS notifications for new papers, stale context, and deadlines
 - **Paper reading queue** — priority-ranked reading list based on relevance + question overlap
 - **Collaboration mode** — share analysis/discussion exports with co-authors
 - **Citation graph** — visualize paper connections and influence chains
@@ -108,6 +112,8 @@ Study/
 - **Weekly research report** — auto-generated summary of papers read, analysis progress, questions answered/added, and project phase changes across all projects. Output as `Weekly_Report/YYYY-MM-DD.md` in the vault
 - **URL/video knowledge ingestion** — standalone `learn <url>` command that fetches web pages, blog posts, or YouTube lecture transcripts (via subtitle extraction), summarizes them, and files the result into the vault (Reference/ or Annotations/)
 - **Proactive research notifications** — alerts for stale AI_Context, upcoming conference deadlines, new papers matching tracked questions, and unread high-relevance papers
+- **Result caching** — cache paper relevance scores and summaries so re-runs skip already-scored papers. Reduces redundant LLM calls and speeds up incremental searches
+- **Batch API support** — use OpenAI/Gemini batch endpoints (50% cheaper) for non-urgent bulk work like overnight paper scoring and weekly digest generation
 
 ## Configuration
 
