@@ -1,7 +1,69 @@
 {
-  "agents": [],
-  "total_spawned": 0,
+  "agents": [
+    {
+      "agent_id": "ae1c4f6cd03b3a9b9",
+      "agent_type": "oh-my-claudecode:researcher",
+      "started_at": "2026-03-14T04:52:37.790Z",
+      "parent_mode": "none",
+      "status": "failed",
+      "completed_at": "2026-03-14T04:56:56.327Z",
+      "duration_ms": 258537
+    },
+    {
+      "agent_id": "ac1094a3a6819a934",
+      "agent_type": "oh-my-claudecode:explore-medium",
+      "started_at": "2026-03-14T05:04:56.757Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T05:06:15.083Z",
+      "duration_ms": 78326
+    },
+    {
+      "agent_id": "a97c0c7cd44209766",
+      "agent_type": "oh-my-claudecode:explore-medium",
+      "started_at": "2026-03-14T05:04:58.619Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T05:05:43.849Z",
+      "duration_ms": 45230
+    },
+    {
+      "agent_id": "a747e2f79f89ffc42",
+      "agent_type": "oh-my-claudecode:explore-medium",
+      "started_at": "2026-03-14T05:05:02.547Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T05:05:49.203Z",
+      "duration_ms": 46656
+    },
+    {
+      "agent_id": "aa826b302a614e24e",
+      "agent_type": "oh-my-claudecode:explore-medium",
+      "started_at": "2026-03-14T05:05:05.943Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T05:06:13.222Z",
+      "duration_ms": 67279
+    },
+    {
+      "agent_id": "a0a0ec912f39f40ea",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-14T05:07:08.051Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T05:08:39.766Z",
+      "duration_ms": 91715
+    },
+    {
+      "agent_id": "a15bb2be36567f446",
+      "agent_type": "oh-my-claudecode:executor-high",
+      "started_at": "2026-03-14T05:08:22.463Z",
+      "parent_mode": "ultrawork",
+      "status": "running"
+    }
+  ],
+  "total_spawned": 7,
   "total_completed": 0,
-  "total_failed": 0,
-  "last_updated": "2026-02-19T18:28:55.418Z"
+  "total_failed": 6,
+  "last_updated": "2026-03-14T05:08:39.767Z"
 }

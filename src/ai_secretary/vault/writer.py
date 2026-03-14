@@ -420,7 +420,7 @@ tags: [project-tracker]
 > [!info] AI Integration
 > This file is for **you** to maintain manually. The AI reads it during `analyze`, `chat`, and `idea develop` but **never modifies it**. Keep it updated to get better AI feedback.
 >
-> **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Paused`
+> **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Under Review` / `Revising` / `Paused` / `Done`
 >
 > **Wikilinks**: You can use `[[wikilinks]]` anywhere in this file to reference other notes (papers, ideas, experiments, etc.). The AI will automatically read the linked pages for richer context.
 > To prevent the AI from reading a specific link, add `(Don't Read)` right after it: `[[Some Note]] (Don't Read)`.
@@ -558,7 +558,7 @@ tags: [project-tracker]
 > [!info] AI Integration
 > This file is for **you** to maintain manually. The AI reads it during `analyze`, `chat`, and `idea develop` but **never modifies it**. Keep it updated to get better AI feedback.
 >
-> **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Paused`
+> **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Under Review` / `Revising` / `Paused` / `Done`
 >
 > **Wikilinks**: You can use `[[wikilinks]]` anywhere in this file to reference other notes (papers, ideas, experiments, etc.). The AI will automatically read the linked pages for richer context.
 > To prevent the AI from reading a specific link, add `(Don't Read)` right after it: `[[Some Note]] (Don't Read)`.

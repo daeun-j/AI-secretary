@@ -9,7 +9,7 @@ Recent additions (newest first):
 - **Live ArXiv Search in Chat** — AI can now use `<<ARXIV: query>>` tags during chat, deep chat, and idea develop sessions to search ArXiv for papers not in the vault. Returns top 5 relevance-sorted results (3-year window, no LLM scoring overhead). Works alongside existing `<<LOOKUP>>` and `<<SEARCH>>` tags.
 - **Deep Iterative Analysis** — `--deep` mode now runs a 2-round generate-verify-revise pipeline with active evidence gathering. Smart triage decides if ArXiv search is needed or vault evidence suffices. Rubric-based verification scores on 5 criteria (math rigor, novelty, feasibility, evidence support, gap coverage). Round 2 re-formulation only triggered on REVISE verdict. Up to 12 steps total.
 - **Vault Reorganization + Smart Context** — Files now have numbered prefixes (`0. Idea.md`, `1. AI_Context.md`, etc.). Progression is a folder for daily notes. `Reference.md` loaded in full. AI can use `<<LOOKUP: Paper>>` and `<<SEARCH: query>>` tags for on-demand vault access via qmd semantic search.
-- **Project Tracker** — manually-maintained `2. Project Tracker.md` per project. The AI reads it (including resolved `[[wikilinks]]`) during analyze, chat, and idea develop. Supports `(Don't Read)` to skip specific links. Phase property in frontmatter (Exploring/Formulating/Implementing/Experimenting/Writing/Paused).
+- **Project Tracker** — manually-maintained `2. Project Tracker.md` per project. The AI reads it (including resolved `[[wikilinks]]`) during analyze, chat, and idea develop. Supports `(Don't Read)` to skip specific links. Phase property in frontmatter (Exploring/Formulating/Implementing/Experimenting/Writing/Under Review/Revising/Paused/Done).
 - **Analysis Evolution** — `analyze` now reads 2-3 full previous analyses (no truncation) with structured evolution diffs. Novelty trajectory tracking across analyses.
 - **Iterative Analysis Pipeline** — 8-step pipeline with adversarial critique, refined formulation, conditional novelty pivot. `--tough` flag for NeurIPS reviewer mode.
 - **Deep Chat** — `--deep` flag for adversarial Socratic discussion. Commands: `/challenge`, `/decompose`, `/evidence`, `/idea`.
@@ -105,6 +105,9 @@ Study/
 - **Research roadmap generator** — multi-project timeline with milestones and dependencies
 - **Arxiv/Scholar alerts** — notify when new papers match tracked questions
 - **Literature gap analysis** — identify under-researched areas in your project domains
+- **Weekly research report** — auto-generated summary of papers read, analysis progress, questions answered/added, and project phase changes across all projects. Output as `Weekly_Report/YYYY-MM-DD.md` in the vault
+- **URL/video knowledge ingestion** — standalone `learn <url>` command that fetches web pages, blog posts, or YouTube lecture transcripts (via subtitle extraction), summarizes them, and files the result into the vault (Reference/ or Annotations/)
+- **Proactive research notifications** — alerts for stale AI_Context, upcoming conference deadlines, new papers matching tracked questions, and unread high-relevance papers
 
 ## Configuration
 

@@ -894,3 +894,31 @@ Extract questions that are:
 Output each question on its own line, prefixed with "Q: ".
 If no research questions are found, output: NO QUESTIONS FOUND
 """
+
+KEYWORD_EXTRACTION_PROMPT = """\
+You are a research keyword extraction specialist. Given a research idea description, \
+extract search keywords that would be effective for finding related academic papers on ArXiv and Google Scholar.
+
+IDEA CONTENT:
+{idea_content}
+
+Extract two types of keywords:
+
+1. **main_keywords**: Core concepts that each deserve their own independent search query. \
+These should be specific technical terms or method names central to the idea. \
+Provide 2-4 main keywords, each 2-5 words.
+
+2. **extra_keywords**: Broader related terms that help cast a wider net. \
+These are secondary topics, alternative phrasings, or adjacent research areas. \
+Provide 3-6 extra keywords, each 1-4 words.
+
+Output format (exactly this, one keyword per line):
+MAIN:
+<keyword1>
+<keyword2>
+...
+EXTRA:
+<keyword1>
+<keyword2>
+...
+"""

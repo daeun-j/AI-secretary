@@ -536,7 +536,7 @@ The `2. Project Tracker.md` file is a manually-maintained note that provides ric
 ---
 type: tracker
 project: "Project Name"
-phase: Formulating  # Exploring/Formulating/Implementing/Experimenting/Writing/Paused
+phase: Formulating  # Exploring/Formulating/Implementing/Experimenting/Writing/Under Review/Revising/Paused/Done
 last_updated: 2026-02-11
 ---
 ```

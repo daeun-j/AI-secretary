@@ -12,7 +12,8 @@
       "Bash(obsidian-cli:*)",
       "Bash(ai-secretary vault:*)",
       "WebFetch(domain:raw.githubusercontent.com)",
-      "Bash(npm install:*)"
+      "Bash(npm install:*)",
+      "WebFetch(domain:api.github.com)"
     ]
   }
 }

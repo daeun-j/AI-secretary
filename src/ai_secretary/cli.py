@@ -3004,6 +3004,273 @@ def _update_idea_status(idea_path: Path, new_status: str) -> None:
     idea_path.write_text(new_text, encoding="utf-8")
 
 
+def _parse_keyword_response(response_text: str) -> tuple[list[str], list[str]]:
+    """Parse LLM keyword extraction response into main and extra keyword lists."""
+    main_keywords = []
+    extra_keywords = []
+    current_section = None
+
+    for line in response_text.strip().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.upper().startswith("MAIN"):
+            current_section = "main"
+            continue
+        if line.upper().startswith("EXTRA"):
+            current_section = "extra"
+            continue
+        # Skip header-like lines
+        if line.startswith("#") or line.startswith("**"):
+            continue
+
+        # Clean the keyword
+        keyword = line.lstrip("- •*").strip()
+        if not keyword or len(keyword) > 60:
+            continue
+
+        if current_section == "main":
+            main_keywords.append(keyword)
+        elif current_section == "extra":
+            extra_keywords.append(keyword)
+
+    # Ensure reasonable limits
+    main_keywords = main_keywords[:4]
+    extra_keywords = extra_keywords[:8]
+
+    return main_keywords, extra_keywords
+
+
+def _run_post_promote_automation(
+    cfg: Config,
+    project_name: str,
+    idea_content: str,
+    config_path: str | None = None,
+    skip_search: bool = False,
+):
+    """Run automated post-promotion steps: keywords, papers reference, memory update."""
+    from ai_secretary.analysis.prompts import KEYWORD_EXTRACTION_PROMPT
+    from ai_secretary.memory.context import ProjectContext
+
+    vault_path = Path(cfg.vault_path)
+    router = _get_router(cfg)
+    reader = _get_vault_reader(cfg)
+
+    # ── Step 1: Extract keywords via LLM and update config ──────────
+    console.print(f"\n[bold cyan]Step 1/3:[/bold cyan] Extracting keywords from idea...")
+
+    try:
+        keyword_response = router.generate(
+            prompt=KEYWORD_EXTRACTION_PROMPT.format(idea_content=idea_content),
+            role="searcher",
+            max_tokens=512,
+        )
+        main_keywords, extra_keywords = _parse_keyword_response(keyword_response.content)
+    except Exception as e:
+        console.print(f"  [yellow]LLM keyword extraction failed ({e}), falling back to text extraction[/yellow]")
+        # Fallback: use existing keyword extraction from vault reader
+        try:
+            project = reader.read_project(project_name)
+            extra_keywords = project.keywords[:10]
+        except FileNotFoundError:
+            extra_keywords = []
+        main_keywords = []
+
+    # Update config.yaml
+    cfg.projects[project_name] = ProjectConfig(
+        main_keywords=main_keywords,
+        extra_keywords=extra_keywords,
+        categories=None,
+    )
+    save_config(cfg, Path(config_path) if config_path else None)
+
+    # Display keywords for user review
+    console.print(f"  [green]Keywords saved to config.yaml:[/green]")
+    if main_keywords:
+        console.print(f"    [bold]main_keywords:[/bold] {', '.join(main_keywords)}")
+    if extra_keywords:
+        console.print(f"    [bold]extra_keywords:[/bold] {', '.join(extra_keywords)}")
+    console.print(f"  [dim]Edit ~/.ai-secretary/config.yaml to refine these keywords[/dim]")
+
+    # ── Step 2: Run papers reference ────────────────────────────────
+    if not skip_search:
+        console.print(f"\n[bold cyan]Step 2/3:[/bold cyan] Searching for related papers (3-year window)...")
+
+        try:
+            project = reader.read_project(project_name)
+            # Merge keywords from config
+            proj_cfg = cfg.projects.get(project_name)
+            if proj_cfg and proj_cfg.extra_keywords:
+                project.keywords = list(dict.fromkeys(project.keywords + proj_cfg.extra_keywords))
+
+            categories = proj_cfg.categories if proj_cfg and proj_cfg.categories else None
+            main_kw = proj_cfg.main_keywords if proj_cfg else []
+            extra_kw = proj_cfg.extra_keywords if proj_cfg else []
+            search_keywords = main_kw + extra_kw if (main_kw or extra_kw) else project.keywords[:15]
+            sources = cfg.arxiv.search_sources
+            known_titles = reader.get_all_known_paper_titles()
+
+            from ai_secretary.analysis.summarizer import summarize_papers
+            from ai_secretary.arxiv.search import search_arxiv_deep, score_relevance
+            from ai_secretary.vault.writer import write_paper_reference, write_reference_md
+            from ai_secretary.analysis.prompts import REFERENCE_ORGANIZER_PROMPT
+
+            papers = []
+            years = 3
+
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console,
+            ) as progress:
+                # ArXiv deep search
+                if "arxiv" in sources:
+                    task = progress.add_task("Searching ArXiv...", total=None)
+                    arxiv_papers = search_arxiv_deep(
+                        project, cfg.arxiv, categories,
+                        main_keywords=main_kw, extra_keywords=extra_kw,
+                        years=years, max_results=50,
+                    )
+                    papers.extend(arxiv_papers)
+                    progress.update(task, description=f"ArXiv: {len(arxiv_papers)} papers found")
+
+                # Google Scholar search
+                if "scholar" in sources:
+                    from ai_secretary.scholar.search import search_scholar
+                    task_s = progress.add_task("Searching Google Scholar...", total=None)
+                    year_from = datetime.now().year - years
+                    scholar_papers = search_scholar(
+                        main_keywords=main_kw,
+                        extra_keywords=extra_kw,
+                        project_name=project_name,
+                        max_results=min(50, 30),
+                        year_from=year_from,
+                    )
+                    arxiv_titles = {p.title.lower().strip() for p in papers}
+                    for sp in scholar_papers:
+                        if sp.title.lower().strip() not in known_titles and sp.title.lower().strip() not in arxiv_titles:
+                            papers.append(sp)
+                    progress.update(task_s, description=f"Scholar: {len([p for p in papers if p.source == 'scholar'])} papers")
+
+                if papers:
+                    progress.add_task("Scoring relevance...", total=None)
+                    papers = score_relevance(papers, project, router)
+                    papers = [p for p in papers if p.relevance_score >= cfg.arxiv.relevance_threshold]
+                    papers.sort(key=lambda p: -p.relevance_score)
+
+                    if papers:
+                        console.print(f"  [dim]{len(papers)} relevant papers, summarizing...[/dim]")
+                        progress.add_task("Summarizing papers...", total=None)
+                        papers = summarize_papers(papers, project, router, cfg.arxiv.relevance_threshold)
+
+            # Write individual Reference pages
+            ref_count = 0
+            for p in papers:
+                if p.summary:
+                    write_paper_reference(
+                        project_path=project.path,
+                        paper=p,
+                        project_name=project_name,
+                    )
+                    ref_count += 1
+
+            if ref_count:
+                console.print(f"  [green]{ref_count} reference pages created[/green]")
+
+            # Build entries and organize Reference.md
+            if papers:
+                new_paper_entries = []
+                for p in papers:
+                    wikilink = p.filename_stem
+                    source_tag = f"[{p.source}]" if p.source != "arxiv" else ""
+                    brief = ""
+                    if p.summary:
+                        for line in p.summary.splitlines():
+                            s = line.strip()
+                            if s and not s.startswith("#") and not s.startswith("[") and not s.startswith("**"):
+                                brief = s[:200]
+                                break
+                    entry = (
+                        f"- **{p.title}** {source_tag} ({p.published.year}, relevance: {p.relevance_score:.0f}/10)\n"
+                        f"  Wikilink: [[{wikilink}|{p.title}]]\n"
+                        f"  Authors: {', '.join(p.authors[:3])}\n"
+                        f"  Abstract: {p.abstract[:300]}\n"
+                    )
+                    if brief:
+                        entry += f"  AI Summary: {brief}\n"
+                    new_paper_entries.append(entry)
+
+                paper_list_text = "\n".join(new_paper_entries)
+                project_context = (
+                    f"Keywords: {', '.join(search_keywords)}\n"
+                    f"Ideas: {'; '.join(project.ideas[:5])}\n"
+                )
+
+                console.print(f"  [dim]Organizing {len(papers)} papers into reference file...[/dim]")
+
+                organize_prompt = REFERENCE_ORGANIZER_PROMPT.format(
+                    project_name=project_name,
+                    project_context=project_context,
+                    existing_reference="(new project — no existing reference)",
+                    paper_list=paper_list_text,
+                )
+
+                with Progress(
+                    SpinnerColumn(),
+                    TextColumn("[progress.description]{task.description}"),
+                    console=console,
+                    transient=True,
+                ) as progress:
+                    progress.add_task("Generating organized reference file...", total=None)
+                    organized = router.generate(
+                        prompt=organize_prompt,
+                        role="thinker",
+                        max_tokens=8192,
+                    ).content
+
+                output_path = write_reference_md(
+                    project_path=project.path,
+                    organized_content=organized,
+                    project_name=project_name,
+                    reference_file=cfg.output.reference_file,
+                )
+                console.print(f"  [green]Reference file written:[/green] {output_path}")
+            else:
+                console.print(f"  [yellow]No relevant papers found[/yellow]")
+        except Exception as e:
+            console.print(f"  [red]Paper search failed: {e}[/red]")
+            console.print(f"  [dim]You can run manually: ai-secretary papers reference -p '{project_name}'[/dim]")
+    else:
+        console.print(f"\n[dim]Step 2/3: Paper search skipped (--no-search)[/dim]")
+
+    # ── Step 3: Run memory update ───────────────────────────────────
+    console.print(f"\n[bold cyan]Step 3/3:[/bold cyan] Generating AI context...")
+
+    try:
+        project = reader.read_project(project_name)
+        pctx = ProjectContext(project, cfg.output.context_file)
+
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            task = progress.add_task(f"Updating context for {project_name}...", total=None)
+            path = pctx.update_context_file(
+                router,
+                tracker_file=cfg.output.tracker_file,
+                vault_path=vault_path,
+                reference_file=cfg.output.reference_file,
+            )
+
+        console.print(f"  [green]AI context written:[/green] {path}")
+    except Exception as e:
+        console.print(f"  [red]Memory update failed: {e}[/red]")
+        console.print(f"  [dim]You can run manually: ai-secretary memory update -p '{project_name}'[/dim]")
+
+    _print_usage(router)
+
+
 @cli.group()
 def idea():
     """Idea management — create, develop, and promote research ideas."""
@@ -3204,7 +3471,18 @@ def idea_develop(ctx, name, role):
                 )
                 _update_idea_status(idea_note.path, "promoted")
                 console.print(f"[green]Project created at: {project_dir}[/green]")
-                console.print("[dim]Add keywords via 'ai-secretary config sync' or edit config.yaml[/dim]")
+
+                # Run automated post-promotion steps
+                combined_content = idea_note.raw_content
+                if disc:
+                    combined_content += f"\n\n{disc}"
+                _run_post_promote_automation(
+                    cfg=cfg,
+                    project_name=project_name,
+                    idea_content=combined_content,
+                    config_path=None,  # use default config path
+                    skip_search=False,
+                )
             except FileExistsError:
                 console.print(f"[red]Project '{project_name}' already exists.[/red]")
             continue
@@ -3274,8 +3552,10 @@ def idea_develop(ctx, name, role):
 @idea.command("promote")
 @click.argument("name")
 @click.option("-n", "--project-name", required=True, help="Name for the new project")
+@click.option("--no-search", is_flag=True, help="Skip automated paper search")
+@click.option("--no-auto", is_flag=True, help="Skip all automation (keywords, search, context)")
 @click.pass_context
-def idea_promote(ctx, name, project_name):
+def idea_promote(ctx, name, project_name, no_search, no_auto):
     """Graduate an idea to a full project folder."""
     cfg = _get_config(ctx.obj.get("config_path"))
     vault_path = Path(cfg.vault_path)
@@ -3303,10 +3583,21 @@ def idea_promote(ctx, name, project_name):
         console.print(f"[green]Project created at: {project_dir}[/green]")
         console.print(f"[dim]Files: {cfg.output.idea_file}, {cfg.output.reference_file}, {cfg.output.todo_file}, {cfg.output.tracker_file}[/dim]")
         console.print(f"[dim]Folders: Reference/, ArXiv_Digest/, AI_Analysis/, {cfg.output.progression_folder}/, {cfg.output.info_folder}/[/dim]")
-        console.print(f"\n[yellow]Next steps:[/yellow]")
-        console.print(f"  1. Add keywords: edit ~/.ai-secretary/config.yaml")
-        console.print(f"  2. Or run: ai-secretary config sync")
-        console.print(f"  3. Search papers: ai-secretary papers search -p '{project_name}'")
+
+        if not no_auto:
+            _run_post_promote_automation(
+                cfg=cfg,
+                project_name=project_name,
+                idea_content=idea_note.raw_content,
+                config_path=ctx.obj.get("config_path"),
+                skip_search=no_search,
+            )
+        else:
+            console.print(f"\n[yellow]Next steps (automation skipped):[/yellow]")
+            console.print(f"  1. Add keywords: edit ~/.ai-secretary/config.yaml")
+            console.print(f"  2. Or run: ai-secretary config sync")
+            console.print(f"  3. Search papers: ai-secretary papers search -p '{project_name}'")
+
     except FileExistsError:
         console.print(f"[red]Project '{project_name}' already exists.[/red]")
     except Exception as e:
