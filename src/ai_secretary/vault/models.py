@@ -19,10 +19,34 @@ class Annotation:
 
 
 @dataclass
+class ProjectDeadline:
+    """Deadline tracking info parsed from Project Tracker frontmatter."""
+    target_conference: str = ""
+    deadline: str = ""  # YYYY-MM-DD
+    deadline_type: str = ""  # submission / camera-ready / workshop
+    notification_date: str = ""  # YYYY-MM-DD
+
+    @property
+    def days_remaining(self) -> int | None:
+        """Days until deadline, or None if not set."""
+        if not self.deadline:
+            return None
+        try:
+            from datetime import datetime
+            dl = datetime.strptime(self.deadline, "%Y-%m-%d").date()
+            today = datetime.now().date()
+            return (dl - today).days
+        except ValueError:
+            return None
+
+
+@dataclass
 class Project:
     """A research project from the vault."""
     name: str
     path: Path
+    phase: str = ""
+    deadline: ProjectDeadline | None = None
     keywords: list[str] = field(default_factory=list)
     referenced_papers: list[str] = field(default_factory=list)
     ideas: list[str] = field(default_factory=list)

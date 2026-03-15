@@ -415,6 +415,10 @@ type: project-tracker
 project: {project_name}
 created: {date}
 phase: Exploring
+target_conference:
+deadline:
+deadline_type:
+notification_date:
 tags: [project-tracker]
 ---
 # {project_name} - Project Tracker
@@ -423,6 +427,8 @@ tags: [project-tracker]
 > This file is for **you** to maintain manually. The AI reads it during `analyze`, `chat`, and `idea develop` but **never modifies it**. Keep it updated to get better AI feedback.
 >
 > **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Under Review` / `Revising` / `Paused` / `Done`
+>
+> **Deadline Tracking**: Set `target_conference` (e.g., CVPR 2026), `deadline` (YYYY-MM-DD), `deadline_type` (submission/camera-ready/workshop), and `notification_date` (YYYY-MM-DD) in frontmatter.
 >
 > **Wikilinks**: You can use `[[wikilinks]]` anywhere in this file to reference other notes (papers, ideas, experiments, etc.). The AI will automatically read the linked pages for richer context.
 > To prevent the AI from reading a specific link, add `(Don't Read)` right after it: `[[Some Note]] (Don't Read)`.
@@ -553,6 +559,10 @@ date: {{date:YYYY-MM-DD}}
 type: project-tracker
 project: "{{title}}"
 phase: Exploring
+target_conference:
+deadline:
+deadline_type:
+notification_date:
 tags: [project-tracker]
 ---
 # {{title}} - Project Tracker
@@ -561,6 +571,8 @@ tags: [project-tracker]
 > This file is for **you** to maintain manually. The AI reads it during `analyze`, `chat`, and `idea develop` but **never modifies it**. Keep it updated to get better AI feedback.
 >
 > **Phase** (frontmatter property): `Exploring` / `Formulating` / `Implementing` / `Experimenting` / `Writing` / `Under Review` / `Revising` / `Paused` / `Done`
+>
+> **Deadline Tracking**: Set `target_conference` (e.g., CVPR 2026), `deadline` (YYYY-MM-DD), `deadline_type` (submission/camera-ready/workshop), and `notification_date` (YYYY-MM-DD) in frontmatter.
 >
 > **Wikilinks**: You can use `[[wikilinks]]` anywhere in this file to reference other notes (papers, ideas, experiments, etc.). The AI will automatically read the linked pages for richer context.
 > To prevent the AI from reading a specific link, add `(Don't Read)` right after it: `[[Some Note]] (Don't Read)`.

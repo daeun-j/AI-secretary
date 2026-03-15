@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from ai_secretary.vault.models import Annotation, Project
+from ai_secretary.vault.models import Annotation, Project, ProjectDeadline
 
 
 def parse_frontmatter(text: str) -> tuple[dict, str]:
@@ -35,7 +35,26 @@ def extract_keywords_from_text(text: str) -> list[str]:
     for bold in re.findall(r"\*\*([^*]+)\*\*", text):
         if len(bold.split()) <= 4:
             keywords.add(bold.lower())
-    return list(keywords)
+    # Filter out junk: hex codes, LaTeX, single chars, pure numbers, etc.
+    cleaned = set()
+    for kw in keywords:
+        # Skip hex-like strings (e.g., d2b3ffa6)
+        if re.fullmatch(r"[0-9a-f]{6,}", kw):
+            continue
+        # Skip LaTeX fragments
+        if "$" in kw or "\\" in kw or "mathcal" in kw:
+            continue
+        # Skip single characters or too short
+        if len(kw) < 3:
+            continue
+        # Skip lines ending with ':'
+        if kw.endswith(":"):
+            continue
+        # Skip pure numbers
+        if re.fullmatch(r"[\d.]+", kw):
+            continue
+        cleaned.add(kw)
+    return list(cleaned)
 
 
 def extract_todos(text: str) -> list[str]:
@@ -129,6 +148,19 @@ class VaultReader:
         # Deduplicate
         project.referenced_papers = list(dict.fromkeys(project.referenced_papers))
         project.keywords = list(dict.fromkeys(project.keywords))
+
+        # Parse tracker frontmatter for phase + deadline
+        for name, content in project.raw_content.items():
+            if "tracker" in name.lower():
+                meta, _ = parse_frontmatter(content)
+                project.phase = meta.get("phase", "")
+                project.deadline = ProjectDeadline(
+                    target_conference=meta.get("target_conference", "") or "",
+                    deadline=str(meta.get("deadline", "") or ""),
+                    deadline_type=meta.get("deadline_type", "") or "",
+                    notification_date=str(meta.get("notification_date", "") or ""),
+                )
+                break
 
         return project
 

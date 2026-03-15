@@ -1,0 +1,80 @@
+{
+  "agents": [
+    {
+      "agent_id": "a040ae7ea5799b762",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-14T20:49:14.692Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T20:50:09.660Z",
+      "duration_ms": 54968
+    },
+    {
+      "agent_id": "ad41386013f63a4c3",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-14T20:49:50.015Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T20:51:24.716Z",
+      "duration_ms": 94701
+    },
+    {
+      "agent_id": "a51df627a5dc333ca",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-14T20:52:38.785Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-14T20:53:30.579Z",
+      "duration_ms": 51794
+    },
+    {
+      "agent_id": "a45e0c38113e28619",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T01:26:09.053Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T01:27:16.760Z",
+      "duration_ms": 67707
+    },
+    {
+      "agent_id": "a65bd03144c16b05f",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T17:55:28.960Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T17:58:20.536Z",
+      "duration_ms": 171576
+    },
+    {
+      "agent_id": "a95d799458b915985",
+      "agent_type": "oh-my-claudecode:executor-high",
+      "started_at": "2026-03-15T18:02:08.585Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T18:03:33.793Z",
+      "duration_ms": 85208
+    },
+    {
+      "agent_id": "a52a2da71a1f15936",
+      "agent_type": "oh-my-claudecode:executor-high",
+      "started_at": "2026-03-15T18:02:40.838Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T18:05:07.140Z",
+      "duration_ms": 146302
+    },
+    {
+      "agent_id": "ac06765c633e18b21",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T18:27:25.580Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T18:28:21.153Z",
+      "duration_ms": 55573
+    }
+  ],
+  "total_spawned": 8,
+  "total_completed": 0,
+  "total_failed": 8,
+  "last_updated": "2026-03-15T18:28:21.153Z"
+}

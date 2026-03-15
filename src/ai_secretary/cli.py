@@ -78,6 +78,50 @@ def _print_usage(router) -> None:
     console.print(f"\n[dim]{router.usage.summary()}[/dim]")
 
 
+def _phase_style(phase: str) -> str:
+    """Return Rich style for a project phase."""
+    styles = {
+        "Exploring": "dim cyan",
+        "Formulating": "cyan",
+        "Implementing": "blue",
+        "Experimenting": "magenta",
+        "Writing": "yellow",
+        "Under Review": "bold yellow",
+        "Revising": "bold red",
+        "Paused": "dim",
+        "Done": "bold green",
+    }
+    return styles.get(phase, "white")
+
+
+def _count_paper_statuses(ref_dir: Path) -> dict[str, int]:
+    """Count papers by status in a Reference/ folder."""
+    import yaml
+    counts = {"AI-Summarized": 0, "to read": 0, "Reading": 0, "Complete": 0, "Skipped": 0}
+    if not ref_dir.exists():
+        return counts
+    for f in ref_dir.glob("*.md"):
+        try:
+            content = f.read_text(encoding="utf-8")
+            if content.startswith("---"):
+                end = content.find("---", 3)
+                if end != -1:
+                    meta = yaml.safe_load(content[3:end]) or {}
+                    status = meta.get("status", "AI-Summarized")
+                    if status in counts:
+                        counts[status] += 1
+                    else:
+                        counts["AI-Summarized"] += 1
+        except (OSError, yaml.YAMLError):
+            continue
+    # Also check Complete/ subfolder
+    complete_dir = ref_dir / "Complete"
+    if complete_dir.exists():
+        for f in complete_dir.glob("*.md"):
+            counts["Complete"] += 1
+    return counts
+
+
 @click.group()
 @click.option("--config", "config_path", default=None, help="Config file path")
 @click.pass_context
@@ -395,6 +439,687 @@ def config_update(ctx, project_name, yes):
         console.print("\n[yellow]No changes applied.[/yellow]")
 
     _print_usage(router)
+
+
+@cli.command()
+@click.pass_context
+def dashboard(ctx):
+    """Show research portfolio overview."""
+    from datetime import datetime
+    import json
+    from collections import Counter
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+
+    project_names = reader.discover_projects()
+    _exclude = {"idea", "99. archive"}
+    project_names = [n for n in project_names if n.lower() not in _exclude]
+
+    if not project_names:
+        console.print("[yellow]No projects found.[/yellow]")
+        return
+
+    now = datetime.now()
+
+    # Gather data for all projects
+    projects_data = []
+    phase_counter = Counter()
+
+    for name in project_names:
+        try:
+            project = reader.read_project(name)
+        except Exception:
+            projects_data.append({"name": name, "error": True})
+            continue
+
+        phase = project.phase or "Unknown"
+        phase_counter[phase] += 1
+
+        # Count files in folders
+        ref_dir = project.path / "Reference"
+        papers = len(list(ref_dir.glob("*.md"))) if ref_dir.exists() else 0
+
+        digest_dir = project.path / cfg.output.arxiv_digest_folder
+        digests = len(list(digest_dir.glob("*.md"))) if digest_dir.exists() else 0
+
+        analysis_dir = project.path / cfg.output.analysis_folder
+        analyses = len(list(analysis_dir.glob("*.md"))) if analysis_dir.exists() else 0
+
+        disc_dir = project.path / cfg.output.discussion_folder
+        chats = len(list(disc_dir.glob("*.md"))) if disc_dir.exists() else 0
+
+        # Open questions
+        q_path = project.path / cfg.output.questions_file
+        open_questions = 0
+        if q_path.exists():
+            try:
+                open_questions = q_path.read_text(encoding="utf-8").count("- [ ]")
+            except OSError:
+                pass
+
+        # Deadline info
+        deadline_days = None
+        target = ""
+        dl_type = ""
+        if project.deadline and project.deadline.deadline:
+            target = project.deadline.target_conference or ""
+            dl_type = project.deadline.deadline_type or ""
+            deadline_days = project.deadline.days_remaining
+
+        projects_data.append({
+            "name": name,
+            "phase": phase,
+            "target": target,
+            "dl_type": dl_type,
+            "deadline_days": deadline_days,
+            "papers": papers,
+            "digests": digests,
+            "analyses": analyses,
+            "chats": chats,
+            "questions": open_questions,
+            "error": False,
+        })
+
+    console.print()
+
+    # ── Section 1: Project Overview ──
+    t1 = Table(title="Research Portfolio", title_style="bold cyan", show_lines=False)
+    t1.add_column("Project", style="white", min_width=20)
+    t1.add_column("Phase", style="cyan", min_width=12)
+    t1.add_column("Conference", style="white")
+    t1.add_column("Deadline", style="white")
+
+    for d in projects_data:
+        if d.get("error"):
+            t1.add_row(d["name"], "[red]error[/red]", "", "")
+            continue
+
+        phase_style = _phase_style(d["phase"])
+        phase_display = f"[{phase_style}]{d['phase']}[/{phase_style}]"
+
+        conf = d["target"]
+        if conf and d["dl_type"]:
+            conf += f" [dim]({d['dl_type']})[/dim]"
+
+        dl = ""
+        days = d["deadline_days"]
+        if days is not None:
+            if days < 0:
+                dl = f"[dim]{abs(days)}d past[/dim]"
+            elif days == 0:
+                dl = "[bold red]TODAY[/bold red]"
+            elif days <= 7:
+                dl = f"[bold red]{days}d left[/bold red]"
+            elif days <= 14:
+                dl = f"[yellow]{days}d left[/yellow]"
+            elif days <= 30:
+                dl = f"{days}d left"
+            else:
+                dl = f"[dim]{days}d left[/dim]"
+
+        t1.add_row(d["name"], phase_display, conf, dl)
+
+    console.print(t1)
+    console.print()
+
+    # ── Section 2: Research Stats ──
+    t2 = Table(title="Research Stats", title_style="bold cyan", show_lines=False)
+    t2.add_column("Project", style="white", min_width=20)
+    t2.add_column("Papers", justify="right")
+    t2.add_column("Digests", justify="right")
+    t2.add_column("Analyses", justify="right")
+    t2.add_column("Chats", justify="right")
+    t2.add_column("Questions", justify="right")
+
+    totals = {"papers": 0, "digests": 0, "analyses": 0, "chats": 0, "questions": 0}
+
+    for d in projects_data:
+        if d.get("error"):
+            t2.add_row(d["name"], *["—"] * 5)
+            continue
+
+        for k in totals:
+            totals[k] += d[k]
+
+        def _val(n):
+            return "[dim]0[/dim]" if n == 0 else str(n)
+
+        t2.add_row(
+            d["name"],
+            _val(d["papers"]), _val(d["digests"]), _val(d["analyses"]),
+            _val(d["chats"]), _val(d["questions"]),
+        )
+
+    # Totals row
+    t2.add_section()
+    t2.add_row(
+        "[bold]Total[/bold]",
+        f"[bold]{totals['papers']}[/bold]",
+        f"[bold]{totals['digests']}[/bold]",
+        f"[bold]{totals['analyses']}[/bold]",
+        f"[bold]{totals['chats']}[/bold]",
+        f"[bold]{totals['questions']}[/bold]",
+    )
+
+    console.print(t2)
+    console.print()
+
+    # ── Section 3: Summary ──
+    # Phase distribution
+    phase_parts = [f"{count} {phase}" for phase, count in phase_counter.most_common()]
+    console.print(f"  [dim]Phases:[/dim] {', '.join(phase_parts)}")
+
+    # Ideas pipeline
+    idea_dir = Path(cfg.vault_path) / "Project" / "idea" / "potential"
+    idea_count = 0
+    if idea_dir.exists():
+        idea_count = len([f for f in idea_dir.glob("*.md") if not f.name.startswith(".")])
+    console.print(f"  [dim]Ideas Pipeline:[/dim] {idea_count} potential")
+
+    # Per-project keywords from config (vault projects)
+    vault_project_set = {n.lower() for n in project_names}
+    shown_kw = False
+    for pname, pcfg in cfg.projects.items():
+        if pname.lower() not in vault_project_set:
+            continue
+        kws = pcfg.main_keywords + pcfg.extra_keywords
+        if kws:
+            if not shown_kw:
+                console.print()
+                console.print("  [bold cyan]Project Keywords[/bold cyan]")
+                shown_kw = True
+            console.print(f"  [dim]{pname}:[/dim] {', '.join(kws)}")
+
+    # Interest keywords from config
+    if cfg.interests:
+        console.print()
+        console.print("  [bold cyan]Interest Keywords[/bold cyan]")
+        for iname, icfg in cfg.interests.items():
+            kws = icfg.main_keywords + icfg.extra_keywords
+            if kws:
+                console.print(f"  [dim]{iname}:[/dim] {', '.join(kws)}")
+
+    console.print()
+
+
+@cli.group()
+@click.pass_context
+def report(ctx):
+    """Generate daily, weekly, and monthly reports."""
+    pass
+
+
+@report.command("daily")
+@click.pass_context
+def report_daily(ctx):
+    """Generate daily morning report."""
+    import json
+    from datetime import datetime
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+
+    project_names = reader.discover_projects()
+    _exclude = {"idea", "99. archive"}
+    project_names = [n for n in project_names if n.lower() not in _exclude]
+
+    if not project_names:
+        console.print("[yellow]No projects found.[/yellow]")
+        return
+
+    now = datetime.now()
+    today_str = now.strftime("%Y-%m-%d")
+    day_long = now.strftime("%A, %B %-d, %Y")
+
+    # Phase priority order for sorting (lower = higher priority in display)
+    _PHASE_ORDER = {
+        "Writing": 0,
+        "Under Review": 1,
+        "Revising": 2,
+        "Experimenting": 3,
+        "Implementing": 4,
+        "Formulating": 5,
+        "Exploring": 6,
+        "Paused": 7,
+        "Done": 8,
+    }
+
+    # Gather data per project
+    projects_data = []
+
+    for pname in project_names:
+        try:
+            project = reader.read_project(pname)
+        except Exception:
+            projects_data.append({
+                "name": pname,
+                "error": True,
+                "phase": "Unknown",
+                "deadline_days": None,
+                "target": "",
+                "dl_type": "",
+                "paper_counts": {"AI-Summarized": 0, "to read": 0, "Reading": 0, "Complete": 0, "Skipped": 0},
+                "last_search_days": None,
+                "last_analysis_days": None,
+                "has_context": False,
+                "context_stale": False,
+                "open_questions": 0,
+            })
+            continue
+
+        phase = project.phase or "Unknown"
+
+        # Paper status counts
+        ref_dir = project.path / "Reference"
+        paper_counts = _count_paper_statuses(ref_dir)
+
+        # Recent activity from state file
+        last_search_days = None
+        last_analysis_days = None
+        state_path = project.path / ".ai_secretary_state.json"
+        if state_path.exists():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+                if state.get("last_arxiv_search"):
+                    last_search_dt = datetime.fromisoformat(state["last_arxiv_search"])
+                    last_search_days = (now - last_search_dt).days
+                if state.get("last_analysis"):
+                    last_analysis_dt = datetime.fromisoformat(state["last_analysis"])
+                    last_analysis_days = (now - last_analysis_dt).days
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
+
+        # Context staleness (mtime of AI_Context file)
+        context_path = project.path / cfg.output.context_file
+        has_context = context_path.exists()
+        context_stale = False
+        if has_context:
+            try:
+                import os
+                context_mtime = datetime.fromtimestamp(os.path.getmtime(context_path))
+                context_stale = (now - context_mtime).days > 7
+            except OSError:
+                pass
+
+        # Open questions count
+        open_questions = 0
+        q_path = project.path / cfg.output.questions_file
+        if q_path.exists():
+            try:
+                open_questions = q_path.read_text(encoding="utf-8").count("- [ ]")
+            except OSError:
+                pass
+
+        # Deadline info
+        deadline_days = None
+        target = ""
+        dl_type = ""
+        if project.deadline and project.deadline.deadline:
+            target = project.deadline.target_conference or ""
+            dl_type = project.deadline.deadline_type or ""
+            deadline_days = project.deadline.days_remaining
+
+        projects_data.append({
+            "name": pname,
+            "error": False,
+            "phase": phase,
+            "deadline_days": deadline_days,
+            "target": target,
+            "dl_type": dl_type,
+            "paper_counts": paper_counts,
+            "last_search_days": last_search_days,
+            "last_analysis_days": last_analysis_days,
+            "has_context": has_context,
+            "context_stale": context_stale,
+            "open_questions": open_questions,
+        })
+
+    # Sort: projects with deadlines first (ascending days), then by phase activity
+    def _sort_key(d):
+        has_deadline = d["deadline_days"] is not None
+        days = d["deadline_days"] if has_deadline else 9999
+        phase_rank = _PHASE_ORDER.get(d["phase"], 5)
+        return (not has_deadline, days, phase_rank)
+
+    projects_data.sort(key=_sort_key)
+
+    # ── Build Markdown Report ──
+
+    lines = []
+    lines.append("---")
+    lines.append(f"date: {today_str}")
+    lines.append("type: daily-report")
+    lines.append("tags: [ai-generated, report, daily]")
+    lines.append("---")
+    lines.append(f"# Daily Report — {day_long}")
+    lines.append("")
+
+    # Deadlines section
+    deadline_projects = [d for d in projects_data if d["deadline_days"] is not None and not d.get("error")]
+    if deadline_projects:
+        lines.append("## Deadlines")
+        for d in deadline_projects:
+            days = d["deadline_days"]
+            conf = d["target"]
+            dl = d["dl_type"]
+            conf_str = conf
+            if dl:
+                conf_str += f" ({dl})"
+            if days < 0:
+                days_str = f"{abs(days)} days past"
+            elif days == 0:
+                days_str = "TODAY"
+            else:
+                days_str = f"{days} days left"
+            lines.append(f"- **{conf_str}** — {days_str} — {d['name']} ({d['phase']})")
+        lines.append("")
+
+    # Project Priorities section
+    lines.append("## Project Priorities")
+    lines.append("> Sorted by deadline urgency, then by phase activity level")
+    lines.append("")
+
+    for i, d in enumerate(projects_data, 1):
+        if d.get("error"):
+            lines.append(f"### {i}. {d['name']}")
+            lines.append("- **Note**: Could not read project data")
+            lines.append("")
+            continue
+
+        lines.append(f"### {i}. {d['name']}")
+        lines.append(f"- **Phase**: {d['phase']}")
+
+        # Target/deadline line
+        if d["target"]:
+            conf_str = d["target"]
+            if d["dl_type"]:
+                conf_str += f" ({d['dl_type']}"
+                if d["deadline_days"] is not None:
+                    conf_str += f", {d['deadline_days']}d left"
+                conf_str += ")"
+            lines.append(f"- **Target**: {conf_str}")
+
+        # Papers line
+        pc = d["paper_counts"]
+        total_papers = sum(pc.values())
+        if total_papers == 0:
+            lines.append("- **Papers**: 0")
+        else:
+            parts = []
+            if pc["AI-Summarized"] > 0:
+                parts.append(f"{pc['AI-Summarized']} summarized")
+            if pc["to read"] > 0:
+                parts.append(f"{pc['to read']} to read")
+            if pc["Reading"] > 0:
+                parts.append(f"{pc['Reading']} reading")
+            if pc["Complete"] > 0:
+                parts.append(f"{pc['Complete']} complete")
+            if pc["Skipped"] > 0:
+                parts.append(f"{pc['Skipped']} skipped")
+            lines.append(f"- **Papers**: {', '.join(parts)}")
+
+        # Recent activity line
+        activity_parts = []
+        if d["last_search_days"] is not None:
+            activity_parts.append(f"Last search {d['last_search_days']}d ago")
+        if d["last_analysis_days"] is not None:
+            activity_parts.append(f"last analysis {d['last_analysis_days']}d ago")
+        if activity_parts:
+            lines.append(f"- **Recent**: {', '.join(activity_parts)}")
+
+        # Notes
+        if not d["has_context"]:
+            lines.append(f"- **Note**: No AI context yet — run `memory update`")
+        elif d["context_stale"]:
+            lines.append(f"- **Note**: AI context is stale (>7 days) — run `memory update`")
+
+        if d["open_questions"] > 0:
+            lines.append(f"- **Open Questions**: {d['open_questions']}")
+
+        lines.append("")
+
+    # Papers Overview table
+    lines.append("## Papers Overview")
+    lines.append("| Project | AI-Summarized | To Read | Reading | Complete | Skipped |")
+    lines.append("|---------|--------------|---------|---------|----------|---------|")
+    for d in projects_data:
+        if d.get("error"):
+            lines.append(f"| {d['name']} | — | — | — | — | — |")
+            continue
+        pc = d["paper_counts"]
+        short_name = d["name"][:20] + ("..." if len(d["name"]) > 20 else "")
+        lines.append(
+            f"| {short_name} | {pc['AI-Summarized']} | {pc['to read']} | "
+            f"{pc['Reading']} | {pc['Complete']} | {pc['Skipped']} |"
+        )
+    lines.append("")
+
+    # Suggested Actions
+    actions = []
+
+    # Search overdue (>7 days)
+    overdue_search = [d["name"] for d in projects_data if not d.get("error") and (
+        d["last_search_days"] is None or d["last_search_days"] > 7
+    )]
+    if overdue_search:
+        if len(overdue_search) == len([d for d in projects_data if not d.get("error")]):
+            actions.append("Run paper search — all projects overdue (>7 days since last search)")
+        else:
+            names = ", ".join(overdue_search[:3])
+            if len(overdue_search) > 3:
+                names += f" (+{len(overdue_search) - 3} more)"
+            actions.append(f"Run paper search for: {names}")
+
+    # No AI context
+    no_context = [d["name"] for d in projects_data if not d.get("error") and not d["has_context"]]
+    for pname in no_context:
+        actions.append(f"Generate AI context for {pname}")
+
+    # Stale context
+    stale_context = [d["name"] for d in projects_data if not d.get("error") and d["has_context"] and d["context_stale"]]
+    for pname in stale_context:
+        actions.append(f"Refresh AI context for {pname} (stale >7 days)")
+
+    # Papers to read
+    to_read = [(d["name"], d["paper_counts"]["to read"]) for d in projects_data if not d.get("error") and d["paper_counts"]["to read"] > 0]
+    for pname, count in to_read:
+        actions.append(f"Read {count} queued paper(s) for {pname}")
+
+    # Urgent deadlines (<14 days)
+    urgent = [d for d in projects_data if not d.get("error") and d["deadline_days"] is not None and 0 <= d["deadline_days"] < 14]
+    for d in urgent:
+        actions.append(f"Focus on {d['name']} — deadline in {d['deadline_days']} days")
+
+    if actions:
+        lines.append("## Suggested Actions")
+        for action in actions:
+            lines.append(f"- [ ] {action}")
+        lines.append("")
+
+    # Reading list items (from current week's reading list)
+    from ai_secretary.interests import get_current_reading_list
+    _, reading_items = get_current_reading_list(Path(cfg.vault_path))
+    unchecked = [item for item in reading_items if not item["checked"]]
+    if unchecked:
+        lines.append("## Today's Reading")
+        lines.append("> From this week's reading list — unchecked items:\n")
+        for item in unchecked[:5]:  # show top 5
+            category_str = f" *({item['category']})*" if item["category"] else ""
+            lines.append(f"- [ ] {item['title']}{category_str}")
+        lines.append("")
+
+    report_content = "\n".join(lines)
+
+    # Write to vault
+    report_dir = Path(cfg.vault_path) / "1. Report" / "1.Daily"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report_path = report_dir / f"{today_str}.md"
+    report_path.write_text(report_content, encoding="utf-8")
+
+    # Terminal summary
+    phase_counts: dict[str, int] = {}
+    for d in projects_data:
+        if not d.get("error"):
+            phase_counts[d["phase"]] = phase_counts.get(d["phase"], 0) + 1
+
+    phase_summary = ", ".join(f"{v} {k}" for k, v in sorted(phase_counts.items(), key=lambda x: _PHASE_ORDER.get(x[0], 5)))
+
+    deadline_summary_parts = []
+    for d in deadline_projects[:3]:
+        deadline_summary_parts.append(f"{d['target']} {d['deadline_days']}d ({d['name'][:12]})")
+    deadline_summary = ", ".join(deadline_summary_parts) if deadline_summary_parts else "None"
+
+    reading_msg = f", {len(unchecked)} papers to read" if unchecked else ""
+
+    console.print(f"\n[bold]Daily Report — {day_long}[/bold]")
+    console.print(f"  [dim]Deadlines:[/dim] {deadline_summary}")
+    console.print(f"  [dim]Projects:[/dim] {len(projects_data)} ({phase_summary})")
+    console.print(f"  [dim]Suggested:[/dim] {len(actions)} action(s){reading_msg}")
+    console.print(f"  [dim]Saved to:[/dim] {report_path}")
+    console.print()
+
+
+@report.command("reading-list")
+@click.pass_context
+def report_reading_list(ctx):
+    """Generate weekly reading list using interest profile + web search."""
+    from ai_secretary.interests import generate_reading_list, load_interest_profile
+    from ai_secretary.chat.backend import create_backend
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+    vault_path = Path(cfg.vault_path)
+
+    project_names = [n for n in reader.discover_projects() if n.lower() not in {"idea", "99. archive"}]
+
+    # Gather keywords and deadlines
+    project_keywords = {}
+    project_deadlines = {}
+    for pname in project_names:
+        pcfg = cfg.projects.get(pname)
+        if pcfg:
+            project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
+        try:
+            project = reader.read_project(pname)
+            if project.deadline and project.deadline.days_remaining is not None:
+                days = project.deadline.days_remaining
+                conf = project.deadline.target_conference or "unknown"
+                project_deadlines[pname] = f"{conf} in {days}d ({project.deadline.deadline_type})"
+        except Exception:
+            pass
+
+    if not load_interest_profile():
+        console.print("[yellow]No interest profile yet. Generating one first...[/yellow]")
+        from ai_secretary.interests import generate_interest_profile
+        backend = create_backend("claude", cfg)
+        if not backend.is_available():
+            console.print("[red]Claude CLI not found.[/red]")
+            return
+        generate_interest_profile(vault_path, project_names, project_keywords, backend, vault_path)
+
+    # Generate reading list
+    backend = create_backend("claude", cfg)
+    if not backend.is_available():
+        console.print("[red]Claude CLI not found.[/red]")
+        return
+
+    console.print("[bold cyan]Generating weekly reading list...[/bold cyan]")
+    console.print("[dim]Searching for papers via Claude CLI (this may take a moment)...[/dim]")
+
+    content = generate_reading_list(
+        vault_path, project_names, project_keywords, project_deadlines,
+        backend, vault_path,
+    )
+
+    # Write to vault
+    now = datetime.now()
+    week_num = now.isocalendar()[1]
+    output_dir = vault_path / "1. Report" / "Reading_List"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{now.strftime('%Y')}-W{week_num:02d}.md"
+    output_path.write_text(content, encoding="utf-8")
+
+    console.print(f"\n[green]Reading list saved to:[/green] {output_path}")
+
+    # Show summary
+    from rich.markdown import Markdown
+    console.print()
+    console.print(Markdown(content))
+
+
+@cli.group()
+@click.pass_context
+def profile(ctx):
+    """Manage research interest profile."""
+    pass
+
+
+@profile.command("update")
+@click.option("--full", is_flag=True, help="Generate fresh profile (not incremental)")
+@click.pass_context
+def profile_update(ctx, full):
+    """Update research interest profile from reading history."""
+    from ai_secretary.interests import (
+        generate_interest_profile,
+        update_interest_profile,
+        load_interest_profile,
+        INTEREST_PROFILE_PATH,
+    )
+    from ai_secretary.chat.backend import create_backend
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+    vault_path = Path(cfg.vault_path)
+
+    # Get project names and keywords
+    project_names = [n for n in reader.discover_projects() if n.lower() not in {"idea", "99. archive"}]
+    project_keywords = {}
+    for pname, pcfg in cfg.projects.items():
+        project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
+
+    # Use Claude CLI backend
+    backend = create_backend("claude", cfg)
+    if not backend.is_available():
+        console.print("[red]Claude CLI not found. Install it to use profile features.[/red]")
+        return
+
+    console.print("[bold cyan]Updating research interest profile...[/bold cyan]")
+
+    if full or not load_interest_profile():
+        console.print("[dim]Generating fresh profile from reading history...[/dim]")
+        profile_text = generate_interest_profile(
+            vault_path, project_names, project_keywords, backend, vault_path,
+        )
+    else:
+        console.print("[dim]Incremental update from recent reading...[/dim]")
+        profile_text = update_interest_profile(
+            vault_path, project_names, project_keywords, backend, vault_path,
+        )
+
+    console.print(f"\n[green]Profile saved to:[/green] {INTEREST_PROFILE_PATH}")
+    # Show first few lines
+    lines = profile_text.strip().split("\n")[:10]
+    for line in lines:
+        console.print(f"  [dim]{line}[/dim]")
+    if len(profile_text.strip().split("\n")) > 10:
+        console.print(f"  [dim]... ({len(profile_text.strip().split(chr(10)))} lines total)[/dim]")
+
+
+@profile.command("show")
+@click.pass_context
+def profile_show(ctx):
+    """Show current research interest profile."""
+    from ai_secretary.interests import load_interest_profile, INTEREST_PROFILE_PATH
+    from rich.markdown import Markdown
+
+    profile_data = load_interest_profile()
+    if not profile_data:
+        console.print("[yellow]No interest profile yet. Run 'profile update' to generate one.[/yellow]")
+        return
+
+    console.print(f"[dim]Profile: {INTEREST_PROFILE_PATH}[/dim]\n")
+    console.print(Markdown(profile_data))
 
 
 @cli.group()

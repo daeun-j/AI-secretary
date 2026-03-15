@@ -6,6 +6,8 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
+- **Dashboard** — `ai-secretary dashboard` shows a Rich terminal overview of all projects: phase, target conference, deadline countdown, context staleness, last search date, and action items. Summary footer shows open questions, potential ideas, and papers this week.
+- **Conference Deadline Tracker** — Project Tracker frontmatter now supports `target_conference`, `deadline`, `deadline_type`, and `notification_date` fields. Dashboard shows countdown with color-coded urgency.
 - **CLI Chat Backends** — `chat` and `idea develop` now support Gemini CLI and Claude CLI as backends via `--backend gemini|claude|api`. Default: Gemini CLI (subscription-based, no per-token cost). Built-in web search, file reading, and code execution replace `<<LOOKUP>>`/`<<SEARCH>>`/`<<ARXIV>>` tags. Configure default in `chat:` section of config.
 - **Evaluate Mode** — `chat --evaluate` enables dual-AI mode where one AI answers and another critiques. Default: Gemini answers, Claude evaluates. Shows answer + evaluation side by side. Supports `/save` for conversation export.
 - **Automated Idea Promotion** — `idea promote` now auto-extracts keywords (via LLM) to `config.yaml`, runs literature search (3-year ArXiv + Scholar), and generates `1. AI_Context.md`. Skip with `--no-auto`. Also works via `/promote` in `idea develop` (includes discussion context).
@@ -107,6 +109,7 @@ Study/
 - **Experiment tracker integration** — sync with W&B/MLflow for automatic experiment log updates
 - **Smart annotations** — auto-suggest tags, connections while reading papers in Obsidian
 - **Research roadmap generator** — multi-project timeline with milestones and dependencies
+- **Auto-fetch conference deadlines** — pull submission/camera-ready/notification dates from [aideadlin.es](http://aideadlines.org/?sub=ML,CV,NLP,RO,SP,DM,AP,KR,HCI,IRSM,MISC) when user sets `target_conference` in Project Tracker. Auto-populate deadline fields instead of manual entry
 - **Arxiv/Scholar alerts** — notify when new papers match tracked questions
 - **Literature gap analysis** — identify under-researched areas in your project domains
 - **Weekly research report** — auto-generated summary of papers read, analysis progress, questions answered/added, and project phase changes across all projects. Output as `Weekly_Report/YYYY-MM-DD.md` in the vault

@@ -26,7 +26,7 @@ src/ai_secretary/
   cli.py              # Click CLI - all commands wired here
   config.py           # Pydantic config (loads ~/.ai-secretary/config.yaml)
   vault/
-    models.py          # Data models: Project, PaperResult, Annotation, IdeaAnalysis, ConnectionResult
+    models.py          # Data models: Project, PaperResult, Annotation, IdeaAnalysis, ConnectionResult, ProjectDeadline
     reader.py          # Parse Obsidian vault: projects, annotations, bibliography
     writer.py          # Write Obsidian markdown: Reference pages, ArXiv Digest, Analysis
   llm/
@@ -188,6 +188,8 @@ ai-secretary chat -p "Project Name" --backend api     # API mode (original)
 ai-secretary chat -p "Project Name" --evaluate        # Dual-AI evaluate mode
 ai-secretary chat -p "Project Name" --evaluate --deep # Deep + evaluate
 
+ai-secretary dashboard                               # Project overview dashboard
+
 ai-secretary memory show                             # Show AI context
 ai-secretary memory update                           # Refresh context from vault
 
@@ -207,7 +209,7 @@ Study/
     <ProjectName>/
       0. Idea.md           # Research ideas, bullet points
       1. AI_Context.md     # Persistent AI context
-      2. Project Tracker.md # Researcher-maintained project status
+      2. Project Tracker.md # Researcher-maintained project status (supports deadline frontmatter: target_conference, deadline, deadline_type, notification_date)
       3. Reference.md      # Organized paper list with [[wikilinks]] and notes
       4. Questions.md      # Tracked research questions
       5. TODO.md           # Task tracking

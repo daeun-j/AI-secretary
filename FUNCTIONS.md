@@ -7,6 +7,7 @@ Complete guide to all commands, workflows, and features for the AI Secretary res
 ```
 ai-secretary
 ├── init
+├── dashboard
 ├── config
 │   ├── show
 │   ├── sync
@@ -45,6 +46,23 @@ ai-secretary
 ---
 
 ## Workflows
+
+### Weekly Report
+1. Generate your interest profile (first time)
+`ai-secretary profile update --full`
+
+2. Generate weekly reading list (Sunday night)
+`ai-secretary report reading-list`
+
+3. Check your daily report (every morning)
+`ai-secretary report daily`
+→ shows deadlines, priorities, and today's reading from the list
+
+4. After reading papers and writing annotations...
+`ai-secretary profile update`
+→ incrementally updates your profile based on what you read
+
+5. Repeat weekly
 
 ### Idea Track (Early-Stage Exploration)
 
@@ -96,6 +114,23 @@ ai-secretary questions check        # Check if new papers answer open questions
 ---
 
 ## Command Reference
+
+### Dashboard
+
+#### `dashboard`
+
+Shows a terminal overview of all projects.
+
+**Columns**:
+- **Project**: Name
+- **Phase**: Current research phase (color-coded)
+- **Target**: Target conference (e.g., CVPR 2026)
+- **Deadline**: Days remaining with urgency colors (red ≤7d, yellow ≤14d)
+- **Context**: Age of AI_Context file (red if >7 days stale)
+- **Last Search**: When papers were last searched
+- **Needs Action**: Flags for stale context, approaching deadlines, missing context
+
+**Footer**: Open questions count, potential ideas count, papers found this week.
 
 ### Setup & Config
 
@@ -560,6 +595,10 @@ type: tracker
 project: "Project Name"
 phase: Formulating  # Exploring/Formulating/Implementing/Experimenting/Writing/Under Review/Revising/Paused/Done
 last_updated: 2026-02-11
+target_conference: CVPR 2026       # Optional: shown in dashboard Target column
+deadline: 2026-03-21               # Optional: ISO date, shown with countdown in dashboard
+deadline_type: camera-ready        # Optional: submission/camera-ready/rebuttal/notification
+notification_date: 2026-02-15      # Optional: acceptance notification date
 ---
 ```
 
