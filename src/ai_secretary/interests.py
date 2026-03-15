@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -32,23 +33,25 @@ def scan_recent_annotations(
     cutoff = datetime.now() - timedelta(days=days)
     results = []
 
-    for topic_dir in sorted(annotations_dir.iterdir()):
-        if not topic_dir.is_dir() or topic_dir.name.startswith("."):
+    for md_file in sorted(annotations_dir.rglob("*.md")):
+        if md_file.name.startswith("."):
             continue
-        for md_file in topic_dir.glob("*.md"):
-            try:
-                mtime = datetime.fromtimestamp(md_file.stat().st_mtime)
-                if mtime < cutoff:
-                    continue
-                content = md_file.read_text(encoding="utf-8")
-                results.append({
-                    "title": md_file.stem,
-                    "folder": topic_dir.name,
-                    "content": content[:3000],  # limit per paper
-                    "modified": mtime.strftime("%Y-%m-%d"),
-                })
-            except OSError:
+        try:
+            mtime = datetime.fromtimestamp(md_file.stat().st_mtime)
+            if mtime < cutoff:
                 continue
+            content = md_file.read_text(encoding="utf-8")
+            # Get folder path relative to Annotations/
+            rel = md_file.relative_to(annotations_dir)
+            folder = str(rel.parent) if rel.parent != Path(".") else ""
+            results.append({
+                "title": md_file.stem,
+                "folder": folder,
+                "content": content[:3000],
+                "modified": mtime.strftime("%Y-%m-%d"),
+            })
+        except OSError:
+            continue
 
     return sorted(results, key=lambda x: x["modified"], reverse=True)
 
@@ -363,42 +366,85 @@ Output the COMPLETE updated profile in the same format.
     return updated_profile
 
 
+def _normalize_paper_title(filename_stem: str) -> str:
+    """Normalize a vault filename to a short searchable title.
+
+    '2024_SyncViolinist_ Music-Oriented Violin Motion...' → 'syncviolinist music-oriented violin motion'
+    """
+    title = filename_stem.lower()
+    # Strip leading year prefix
+    title = re.sub(r"^\d{4}[_\s-]+", "", title)
+    # Replace underscores with spaces
+    title = title.replace("_", " ")
+    # Collapse whitespace
+    title = re.sub(r"\s+", " ", title).strip()
+    return title
+
+
+def _extract_link(md_path: Path) -> str:
+    """Extract the 'link' property from a paper's YAML frontmatter."""
+    try:
+        content = md_path.read_text(encoding="utf-8")
+        if not content.startswith("---"):
+            return ""
+        end = content.find("---", 3)
+        if end == -1:
+            return ""
+        meta = yaml.safe_load(content[3:end]) or {}
+        return str(meta.get("link", "") or "")
+    except (OSError, yaml.YAMLError):
+        return ""
+
+
+@dataclass
+class VaultPaper:
+    """A paper found in the vault."""
+    filename: str       # original filename stem
+    wikilink: str       # [[wikilink]]
+    normalized: str     # short normalized title for fuzzy matching
+    link: str           # ArXiv/URL from frontmatter
+
+
 def scan_all_vault_papers(
     vault_path: Path,
     project_names: list[str],
-) -> dict[str, str]:
+) -> list[VaultPaper]:
     """Scan all paper titles in the vault (Annotations/ + Reference/).
 
-    Returns dict mapping lowercase paper title -> wikilink path.
-    Used for deduplication and wikilink generation.
+    Returns list of VaultPaper with normalized titles and links for
+    deduplication and wikilink generation.
     """
-    papers = {}
+    papers = []
+    seen = set()
 
-    # Scan Annotations/
+    def _add(md_file: Path) -> None:
+        if md_file.name.startswith("."):
+            return
+        title = md_file.stem
+        key = title.lower()
+        if key in seen:
+            return
+        seen.add(key)
+        papers.append(VaultPaper(
+            filename=title,
+            wikilink=f"[[{title}]]",
+            normalized=_normalize_paper_title(title),
+            link=_extract_link(md_file),
+        ))
+
+    # Scan Annotations/ (recursive — handles nested folders like Motion/Sound/)
     annotations_dir = vault_path / "Annotations"
     if annotations_dir.exists():
-        for topic_dir in annotations_dir.iterdir():
-            if not topic_dir.is_dir() or topic_dir.name.startswith("."):
-                continue
-            for md_file in topic_dir.glob("*.md"):
-                title = md_file.stem
-                # Remove year prefix if present (e.g., "2024_EnergyMoGen..." -> keep full for matching)
-                papers[title.lower()] = f"[[{title}]]"
+        for md_file in annotations_dir.rglob("*.md"):
+            _add(md_file)
 
     # Scan Reference/ across all projects
     for pname in project_names:
         ref_dir = vault_path / "Project" / pname / "Reference"
         if not ref_dir.exists():
             continue
-        for md_file in ref_dir.glob("*.md"):
-            title = md_file.stem
-            papers[title.lower()] = f"[[{title}]]"
-        # Also check Complete/
-        complete_dir = ref_dir / "Complete"
-        if complete_dir.exists():
-            for md_file in complete_dir.glob("*.md"):
-                title = md_file.stem
-                papers[title.lower()] = f"[[{title}]]"
+        for md_file in ref_dir.rglob("*.md"):
+            _add(md_file)
 
     return papers
 
@@ -515,6 +561,8 @@ def generate_reading_list(
     project_deadlines: dict[str, str],
     backend,
     working_dir: Path,
+    project_phases: dict[str, str] | None = None,
+    interest_keywords: dict[str, list[str]] | None = None,
 ) -> str:
     """Generate a weekly reading list using the interest profile + Claude CLI web search.
 
@@ -532,37 +580,15 @@ def generate_reading_list(
         for pname, dl in project_deadlines.items():
             deadline_text += f"- {pname}: {dl}\n"
 
-    kw_text = "PROJECT KEYWORDS:\n"
-    for pname, kws in project_keywords.items():
-        if kws:
-            kw_text += f"- {pname}: {', '.join(kws)}\n"
-
-    # Gather existing papers for deduplication
+    # Gather existing papers for POST-GENERATION dedup (not sent to Claude — saves tokens)
     vault_papers = scan_all_vault_papers(vault_path, project_names)
-
-    already_read_text = ""
-    if vault_papers:
-        # Show a sample of paper titles (not all 200+)
-        sample_titles = list(vault_papers.keys())[:50]
-        already_read_text = (
-            "PAPERS ALREADY IN MY VAULT (DO NOT recommend these):\n"
-            + "\n".join(f"- {t}" for t in sample_titles)
-            + f"\n(+ {len(vault_papers) - len(sample_titles)} more)\n\n"
-            if len(vault_papers) > 50
-            else "PAPERS ALREADY IN MY VAULT (DO NOT recommend these):\n"
-            + "\n".join(f"- {t}" for t in sample_titles)
-            + "\n\n"
-        )
-
-    # Gather vault paper wikilinks for the prompt
-    vault_links_text = ""
-    if vault_papers:
-        vault_links_text = (
-            "VAULT PAPER WIKILINKS — if you recommend a paper that matches one of these, "
-            "use the [[wikilink]] format:\n"
-            + "\n".join(f"- {title}: {link}" for title, link in list(vault_papers.items())[:30])
-            + "\n\n"
-        )
+    vault_normalized = {vp.normalized for vp in vault_papers}
+    vault_arxiv_ids: set[str] = set()
+    for vp in vault_papers:
+        if vp.link:
+            match = re.search(r"arxiv\.org/abs/(\d+\.\d+)", vp.link)
+            if match:
+                vault_arxiv_ids.add(match.group(1))
 
     # Smart carry-over with week tracking
     tracker_result = update_reading_tracker(vault_path)
@@ -586,8 +612,65 @@ def generate_reading_list(
             + "\n\n"
         )
 
+    # TickTick reading tasks — collected here, appended directly to output (not left to Claude)
+    ticktick_tasks: list[dict] = []
+    try:
+        from ai_secretary.ticktick import get_tasks_by_tag, is_configured
+        if is_configured():
+            ticktick_tasks = get_tasks_by_tag("Reading")
+    except ImportError:
+        pass
+
+    # Tell Claude about TickTick tasks so it doesn't duplicate them
+    ticktick_text = ""
+    if ticktick_tasks:
+        paper_names = []
+        for t in ticktick_tasks:
+            # Items (subtasks/checklist) contain the actual paper names
+            items = t.get("items", [])
+            if items:
+                paper_names.extend(items)
+            else:
+                paper_names.append(t["title"])
+        ticktick_text = (
+            "NOTE: The user has these papers in their TickTick reading list "
+            "(they will be added separately — DO NOT include them in your recommendations):\n"
+            + "\n".join(f"- {p}" for p in paper_names)
+            + "\n\n"
+        )
+
     now = datetime.now()
     week_num = now.isocalendar()[1]
+
+    # Build per-project context (ALL projects, even those without keywords)
+    if project_phases is None:
+        project_phases = {}
+    project_sections = ""
+    for pname in project_names:
+        phase = project_phases.get(pname, "")
+        pkws = project_keywords.get(pname, [])
+        pdl = project_deadlines.get(pname, "")
+        project_sections += f"\n### {pname}"
+        parts = []
+        if phase:
+            parts.append(phase)
+        if pdl:
+            parts.append(pdl)
+        if parts:
+            project_sections += f" ({', '.join(parts)})"
+        project_sections += "\n"
+        if pkws:
+            project_sections += f"Keywords: {', '.join(pkws)}\n"
+        else:
+            project_sections += "Keywords: (none configured — infer from project name)\n"
+
+    # Build interests context
+    interest_sections = ""
+    if interest_keywords:
+        for iname, ikws in interest_keywords.items():
+            if ikws:
+                interest_sections += f"\n### {iname}\n"
+                interest_sections += f"Keywords: {', '.join(ikws)}\n"
 
     prompt = f"""\
 Generate a curated weekly reading list for this PhD researcher.
@@ -595,40 +678,63 @@ Generate a curated weekly reading list for this PhD researcher.
 INTEREST PROFILE:
 {profile if profile else "(no profile yet -- use project keywords below)"}
 
-{kw_text}
+ACTIVE PROJECTS:
+{project_sections}
+
+PERSONAL INTERESTS:
+{interest_sections if interest_sections else "(none configured)"}
 
 {deadline_text}
 
-{already_read_text}
-
 {carryover_text}
 
-SEARCH FOR PAPERS using your web search capability. Find:
+{ticktick_text}
+SEARCH FOR PAPERS using your web search capability.
 
-1. **Priority Reads** (2-3 papers): Directly relevant to upcoming deadlines or current \
-project phase. Search ArXiv and Google Scholar for the most relevant recent papers.
+You MUST organize the output with these EXACT sections in this order:
 
-2. **Recommended** (3-5 papers): Aligned with the researcher's demonstrated interests \
-from the profile. Can include papers from the last 1-2 years. Search for papers matching \
-the "Methods I'm Drawn To" and "Active Research Directions" sections.
+# Projects
+For EACH project listed above (include ALL of them), create a subsection with 1-3 papers:
 
-3. **Exploratory** (1-2 papers): Classic or highly-cited papers the researcher should \
-know, OR papers from adjacent fields that could inspire new connections. These can be \
-older landmark papers.
-
-IMPORTANT RULES:
-- DO NOT recommend papers listed in "PAPERS ALREADY IN MY VAULT" — the researcher has already read them.
-- If a carry-over paper from last week is still relevant, include it again.
-- If a paper you find already exists in the vault, use the [[wikilink]] format for its title.
-- DO NOT make up papers. Use your web search to find REAL papers with real ArXiv IDs or URLs.
-- If you cannot find enough papers via search, include fewer rather than hallucinating.
-
-FORMAT each paper as:
+## [Project Name] (Phase, deadline info)
 - [ ] **Paper Title** (Authors, Year)
   ArXiv/URL: [full URL here]
-  Why: (1 sentence explaining relevance)
+  Why: (1 sentence explaining relevance to THIS project)
 
-At the end, include a SOURCES section with the full title and URL of every recommended paper:
+# Interests
+Based on the researcher's interest profile and personal interests, create subsections \
+for interest topics you find relevant papers for. Use your judgment to name subsections \
+based on the interest profile's "Active Research Directions" and the personal interests above:
+
+## [Interest Topic]
+- [ ] **Paper Title** (Authors, Year)
+  ArXiv/URL: [full URL here]
+  Why: (1 sentence)
+
+# General / Cross-Project
+Papers that span multiple projects or don't fit a single project:
+
+## General / Cross-Project
+- [ ] **Paper Title** (Authors, Year)
+  ArXiv/URL: [full URL here]
+  Why: (1 sentence)
+
+# Exploratory
+Papers from adjacent fields, classic landmark papers, or intellectually stimulating reads:
+
+## Exploratory
+- [ ] **Paper Title** (Authors, Year)
+  ArXiv/URL: [full URL here]
+  Why: (1 sentence)
+
+IMPORTANT RULES:
+- You MUST include a subsection for EVERY project listed above, even if you only find 1 paper
+- If a carry-over paper from last week is still relevant, include it again under its project
+- DO NOT make up papers. Use your web search to find REAL papers with real ArXiv IDs or URLs
+- If you cannot find enough papers via search, include fewer rather than hallucinating
+- Papers in the user's TickTick reading list are handled separately — do NOT duplicate them
+
+At the end, include:
 ## Sources
 - **Paper Title** — [full URL]
 """
@@ -657,6 +763,44 @@ At the end, include a SOURCES section with the full title and URL of every recom
     finally:
         system_path.unlink(missing_ok=True)
 
+    # Post-generation dedup: filter out papers already in vault
+    if vault_papers:
+        filtered_lines = []
+        removed = 0
+        for line in reading_list_body.splitlines():
+            # Check if this line contains a paper we already have
+            skip = False
+            if "- [ ]" in line and "**" in line:
+                line_lower = line.lower()
+                # Check ArXiv ID match
+                arxiv_match = re.search(r"arxiv\.org/abs/(\d+\.\d+)", line_lower)
+                if arxiv_match and arxiv_match.group(1) in vault_arxiv_ids:
+                    skip = True
+                    removed += 1
+                # Check normalized title match (fuzzy — check if any vault title words are a substring)
+                if not skip:
+                    title_match = re.search(r"\*\*(.+?)\*\*", line)
+                    if title_match:
+                        paper_title = _normalize_paper_title(title_match.group(1))
+                        # Check if any vault paper title has significant overlap
+                        for vt in vault_normalized:
+                            # Match if the core words overlap significantly
+                            paper_words = set(paper_title.split()) - {"the", "a", "an", "of", "for", "in", "on", "and", "with", "to", "from", "by"}
+                            vault_words = set(vt.split()) - {"the", "a", "an", "of", "for", "in", "on", "and", "with", "to", "from", "by"}
+                            if len(paper_words) >= 3 and len(paper_words & vault_words) >= 3:
+                                skip = True
+                                removed += 1
+                                break
+            if not skip:
+                filtered_lines.append(line)
+            # Also skip the next 1-2 lines (ArXiv URL, Why) if we skipped the checkbox line
+            elif skip:
+                # Mark to skip following indented lines
+                pass
+
+        if removed > 0:
+            reading_list_body = "\n".join(filtered_lines)
+
     # Build the final markdown with frontmatter
     meta = {
         "date": now.strftime("%Y-%m-%d"),
@@ -666,11 +810,28 @@ At the end, include a SOURCES section with the full title and URL of every recom
         "tags": ["ai-generated", "reading-list"],
     }
 
+    # Build TickTick section (guaranteed, not AI-generated)
+    ticktick_section = ""
+    if ticktick_tasks:
+        ticktick_section = "\n## 📋 My Reading List (TickTick)\n\n"
+        for t in ticktick_tasks:
+            due = f" (due: {t['due_date'][:10]})" if t["due_date"] else ""
+            items = t.get("items", [])
+            if items:
+                # Subtask items contain the actual paper names
+                ticktick_section += f"**{t['title']}**{due}\n"
+                for item in items:
+                    ticktick_section += f"- [ ] {item}\n"
+            else:
+                ticktick_section += f"- [ ] **{t['title']}**{due}\n"
+        ticktick_section += "\n"
+
     content = (
         f"---\n{yaml.dump(meta, default_flow_style=False, sort_keys=False)}---\n\n"
         f"# Reading List — Week {week_num} "
         f"({now.strftime('%b %d')}-"
         f"{(now + timedelta(days=6)).strftime('%b %d, %Y')})\n\n"
+        f"{ticktick_section}"
         f"{reading_list_body}\n"
     )
 

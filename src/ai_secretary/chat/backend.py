@@ -64,6 +64,7 @@ class ChatBackend(ABC):
         system_prompt_path: Path,
         working_dir: Path,
         session_id: str | None = None,
+        timeout: int = 900,
     ) -> CLIResponse:
         """Send a single message in non-interactive (-p) mode.
 
@@ -108,6 +109,7 @@ class GeminiCLIBackend(ChatBackend):
         system_prompt_path: Path,
         working_dir: Path,
         session_id: str | None = None,
+        timeout: int = 900,
     ) -> CLIResponse:
         cmd = [
             "gemini", "-p", prompt,
@@ -121,7 +123,7 @@ class GeminiCLIBackend(ChatBackend):
         env = self.get_env(system_prompt_path)
         result = subprocess.run(
             cmd, capture_output=True, text=True,
-            cwd=working_dir, env=env, timeout=300,
+            cwd=working_dir, env=env, timeout=timeout,
         )
         return self._parse_response(result)
 
@@ -188,11 +190,13 @@ class ClaudeCLIBackend(ChatBackend):
         system_prompt_path: Path,
         working_dir: Path,
         session_id: str | None = None,
+        timeout: int = 900,
     ) -> CLIResponse:
         cmd = [
             "claude", "-p", prompt,
             "--system-prompt-file", str(system_prompt_path),
             "--output-format", "json",
+            "--max-turns", "30",
         ]
         if self.tools:
             cmd += ["--allowedTools", ",".join(self.tools)]
@@ -201,7 +205,7 @@ class ClaudeCLIBackend(ChatBackend):
 
         result = subprocess.run(
             cmd, capture_output=True, text=True,
-            cwd=working_dir, timeout=300,
+            cwd=working_dir, timeout=timeout,
         )
         return self._parse_response(result)
 
@@ -261,6 +265,7 @@ class APIBackend(ChatBackend):
         system_prompt_path: Path,
         working_dir: Path,
         session_id: str | None = None,
+        timeout: int = 900,
     ) -> CLIResponse:
         system_text = ""
         if system_prompt_path and system_prompt_path.exists():

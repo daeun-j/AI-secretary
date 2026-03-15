@@ -795,6 +795,15 @@ def report_daily(ctx):
     lines.append(f"# Daily Report — {day_long}")
     lines.append("")
 
+    # Calendar events
+    from ai_secretary.calendar import get_todays_events, format_events_for_report, is_available as cal_available
+    cal_events = []
+    if cal_available():
+        cal_events = get_todays_events()
+        cal_section = format_events_for_report(cal_events)
+        if cal_section:
+            lines.append(cal_section)
+
     # Deadlines section
     deadline_projects = [d for d in projects_data if d["deadline_days"] is not None and not d.get("error")]
     if deadline_projects:
@@ -976,6 +985,13 @@ def report_daily(ctx):
     console.print(f"  [dim]Deadlines:[/dim] {deadline_summary}")
     console.print(f"  [dim]Projects:[/dim] {len(projects_data)} ({phase_summary})")
     console.print(f"  [dim]Suggested:[/dim] {len(actions)} action(s){reading_msg}")
+
+    # Show calendar in terminal
+    if cal_events:
+        from ai_secretary.calendar import format_events_for_terminal
+        console.print(f"  [bold]Schedule:[/bold]")
+        console.print(format_events_for_terminal(cal_events))
+
     console.print(f"  [dim]Saved to:[/dim] {report_path}")
     console.print()
 
@@ -993,15 +1009,18 @@ def report_reading_list(ctx):
 
     project_names = [n for n in reader.discover_projects() if n.lower() not in {"idea", "99. archive"}]
 
-    # Gather keywords and deadlines
+    # Gather keywords, deadlines, and phases
     project_keywords = {}
     project_deadlines = {}
+    project_phases = {}
     for pname in project_names:
         pcfg = cfg.projects.get(pname)
         if pcfg:
             project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
         try:
             project = reader.read_project(pname)
+            if project.phase:
+                project_phases[pname] = project.phase
             if project.deadline and project.deadline.days_remaining is not None:
                 days = project.deadline.days_remaining
                 conf = project.deadline.target_conference or "unknown"
@@ -1027,9 +1046,18 @@ def report_reading_list(ctx):
     console.print("[bold cyan]Generating weekly reading list...[/bold cyan]")
     console.print("[dim]Searching for papers via Claude CLI (this may take a moment)...[/dim]")
 
+    # Gather interest keywords
+    interest_keywords = {}
+    for iname, icfg in cfg.interests.items():
+        kws = icfg.main_keywords + icfg.extra_keywords
+        if kws:
+            interest_keywords[iname] = kws
+
     content = generate_reading_list(
         vault_path, project_names, project_keywords, project_deadlines,
         backend, vault_path,
+        project_phases=project_phases,
+        interest_keywords=interest_keywords,
     )
 
     # Write to vault
@@ -1123,6 +1151,67 @@ def profile_show(ctx):
 
 
 @cli.group()
+@click.pass_context
+def ticktick(ctx):
+    """TickTick integration (tasks, focus tracking)."""
+    pass
+
+
+@ticktick.command("setup")
+@click.pass_context
+def ticktick_setup(ctx):
+    """Set up TickTick OAuth authentication."""
+    from ai_secretary.ticktick import setup_oauth, is_configured
+
+    if is_configured():
+        console.print("[green]TickTick is already configured.[/green]")
+        if not click.confirm("Re-authorize?"):
+            return
+
+    console.print("[bold cyan]TickTick OAuth Setup[/bold cyan]")
+    console.print("[dim]1. Go to https://developer.ticktick.com and create an app[/dim]")
+    console.print("[dim]2. Set redirect URI to: http://localhost:18321/callback[/dim]")
+    console.print("[dim]3. Copy your Client ID and Client Secret below[/dim]\n")
+
+    client_id = click.prompt("Client ID")
+    client_secret = click.prompt("Client Secret")
+
+    if setup_oauth(client_id, client_secret):
+        console.print("\n[green]TickTick connected successfully![/green]")
+    else:
+        console.print("\n[red]Setup failed. Check your credentials.[/red]")
+
+
+@ticktick.command("reading")
+@click.pass_context
+def ticktick_reading(ctx):
+    """Show tasks tagged 'Reading' from TickTick."""
+    from ai_secretary.ticktick import get_tasks_by_tag, is_configured
+
+    if not is_configured():
+        console.print("[yellow]TickTick not configured. Run 'ticktick setup' first.[/yellow]")
+        return
+
+    tasks = get_tasks_by_tag("Reading")
+    if not tasks:
+        console.print("[dim]No tasks tagged 'Reading' found.[/dim]")
+        return
+
+    total_items = sum(len(t.get("items", [])) for t in tasks)
+    console.print(f"[bold cyan]TickTick Reading List ({total_items} papers in {len(tasks)} tasks)[/bold cyan]\n")
+    for t in tasks:
+        priority_icon = {"5": "🔴", "3": "🟡", "1": "🔵"}.get(str(t["priority"]), "⚪")
+        due = f" (due: {t['due_date'][:10]})" if t["due_date"] else ""
+        items = t.get("items", [])
+        if items:
+            console.print(f"  {priority_icon} [bold]{t['title']}[/bold]{due} ({len(items)} papers)")
+            for item in items:
+                console.print(f"     [ ] {item}")
+        else:
+            console.print(f"  {priority_icon} {t['title']}{due}")
+
+
+@cli.group()
 def papers():
     """Paper search and discovery commands."""
     pass
@@ -1134,6 +1223,7 @@ def papers():
 @click.pass_context
 def papers_search(ctx, project_name, max_results):
     """Search ArXiv and Google Scholar for relevant papers."""
+    console.print("[yellow]Note: 'papers search' is being replaced by 'report reading-list' which provides smarter, interest-aware paper recommendations.[/yellow]\n")
     from ai_secretary.analysis.connections import find_connections
     from ai_secretary.analysis.summarizer import summarize_papers
     from ai_secretary.arxiv.search import build_search_queries, search_and_filter
@@ -1333,6 +1423,7 @@ def papers_search(ctx, project_name, max_results):
 @click.pass_context
 def papers_interests(ctx, interest_name, max_results):
     """Search papers for personal interests / future project ideas."""
+    console.print("[yellow]Note: 'papers interests' is being replaced by 'report reading-list' which covers both project and interest papers.[/yellow]\n")
     from ai_secretary.analysis.summarizer import summarize_papers
     from ai_secretary.arxiv.search import score_relevance, search_and_filter
     from ai_secretary.scholar.search import search_scholar
@@ -1669,8 +1760,9 @@ def reader_module_annotations(vault_path, project_name, cfg, project):
 @click.option("--max-results", default=100, type=int, help="Max results per query (default: 100)")
 @click.option("--years", default=5, type=int, help="Search window in years (default: 5)")
 @click.option("--vault-only", is_flag=True, help="Only use vault annotations, skip ArXiv/Scholar search")
+@click.option("--backend", type=click.Choice(["api", "claude"], case_sensitive=False), default=None, help="Search backend (default: from config)")
 @click.pass_context
-def papers_reference(ctx, project_name, max_results, years, vault_only):
+def papers_reference(ctx, project_name, max_results, years, vault_only, backend):
     """Deep literature search: find papers from vault annotations + ArXiv/Scholar, generate organized Reference.md."""
     from datetime import datetime, timedelta
 
@@ -1686,8 +1778,8 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
     from ai_secretary.vault.writer import write_paper_reference, write_reference_md
 
     cfg = _get_config(ctx.obj.get("config_path"))
-    router = _get_router(cfg)
     reader = _get_vault_reader(cfg)
+    router = None  # lazy init — only create if needed for API mode
 
     known_titles = reader.get_all_known_paper_titles()
 
@@ -1715,6 +1807,144 @@ def papers_reference(ctx, project_name, max_results, years, vault_only):
     ai_context = pctx.get_context_for_prompt()
     research_goal = _extract_research_goal(ai_context)
     sources = cfg.arxiv.search_sources
+
+    backend_type = backend or cfg.chat.default_backend
+
+    # ---------------------------------------------------------------
+    # Claude CLI backend — single-pass literature search
+    # ---------------------------------------------------------------
+    if backend_type != "api" and not vault_only:
+        from ai_secretary.chat.backend import create_backend
+        from ai_secretary.interests import scan_all_vault_papers, load_interest_profile
+
+        cli_backend = create_backend("claude", cfg)
+        if not cli_backend.is_available():
+            console.print("[yellow]Claude CLI not found, falling back to API mode.[/yellow]")
+        else:
+            import tempfile
+
+            # Gather context
+            profile = load_interest_profile()
+            vault_papers = scan_all_vault_papers(Path(cfg.vault_path), [project_name])
+
+            # Build dedup list
+            existing_titles = "\n".join(f"- {vp.normalized}" for vp in vault_papers[:100])
+            arxiv_ids = set()
+            for vp in vault_papers:
+                if vp.link:
+                    import re as _re
+                    match = _re.search(r"arxiv\.org/abs/(\d+\.\d+)", vp.link)
+                    if match:
+                        arxiv_ids.add(match.group(1))
+
+            # Read existing Reference.md
+            existing_ref_path = project.path / cfg.output.reference_file
+            existing_content = ""
+            if existing_ref_path.exists():
+                try:
+                    raw = existing_ref_path.read_text(encoding="utf-8")
+                    if raw.startswith("---"):
+                        end = raw.find("---", 3)
+                        if end != -1:
+                            existing_content = raw[end + 3:].strip()
+                    else:
+                        existing_content = raw
+                except OSError:
+                    pass
+
+            # Scan vault annotations for this project
+            vault_annotations = _find_relevant_annotations(
+                Path(cfg.vault_path), search_keywords + list(project.keywords[:10]), project_name,
+            )
+            vault_entries = []
+            for ann in vault_annotations[:30]:
+                vault_entries.append(f"- [[{ann['wikilink']}]] ({ann.get('year', '?')})")
+
+            prompt = f"""\
+Perform a deep literature search for this research project and generate an organized Reference.md.
+
+PROJECT: {project_name}
+PHASE: {project.phase or 'Unknown'}
+KEYWORDS: {', '.join(search_keywords)}
+
+AI CONTEXT:
+{ai_context[:3000] if ai_context else '(none)'}
+
+INTEREST PROFILE (for understanding research context):
+{profile[:2000] if profile else '(none)'}
+
+EXISTING REFERENCE.MD (preserve this structure, add new papers):
+{existing_content[:5000] if existing_content else '(no existing reference file)'}
+
+PAPERS ALREADY IN VAULT (do NOT re-add — use [[wikilinks]] to reference):
+{existing_titles[:3000] if existing_titles else '(none)'}
+
+ARXIV IDs ALREADY IN VAULT (do NOT search for these):
+{', '.join(sorted(arxiv_ids)) if arxiv_ids else '(none)'}
+
+VAULT ANNOTATIONS RELEVANT TO THIS PROJECT:
+{chr(10).join(vault_entries) if vault_entries else '(none found)'}
+
+TASK:
+1. Search ArXiv and Google Scholar for papers related to this project (last {years} years, plus important older papers)
+2. Find at least 10-15 new relevant papers NOT already in the vault
+3. For each new paper found, provide: title, authors, year, ArXiv/URL, and a 2-3 sentence summary of relevance
+4. Generate an organized Reference.md that categorizes ALL papers (existing vault papers via [[wikilinks]] + new papers) into a hierarchical structure
+
+OUTPUT FORMAT for Reference.md:
+- Use hierarchical headings: # Category, ## Subcategory
+- Each paper: `- [[wikilink|Title]]` for vault papers, `- **Title** (Authors, Year) [ArXiv link]` for new papers
+- Group by methodology, topic, or contribution type
+- Include brief notes on each paper's relevance to the project
+
+DO NOT fabricate papers. Use web search to find real papers with real ArXiv IDs.
+"""
+
+            system_content = (
+                "You are a research literature survey assistant. "
+                "Use web search to find real papers. Never fabricate titles, authors, or ArXiv IDs."
+            )
+            tmp = tempfile.NamedTemporaryFile(
+                mode="w", suffix=".md", prefix="reference-search-",
+                delete=False, encoding="utf-8",
+            )
+            tmp.write(system_content)
+            tmp.close()
+            system_path = Path(tmp.name)
+
+            console.print(f"  [bold cyan]Searching via Claude CLI (web search)...[/bold cyan]")
+            console.print(f"  [dim]This may take a few minutes...[/dim]")
+
+            try:
+                response = cli_backend.send_message(
+                    prompt=prompt,
+                    system_prompt_path=system_path,
+                    working_dir=Path(cfg.vault_path),
+                )
+                organized = response.content
+            except Exception as e:
+                console.print(f"[red]Claude CLI error: {e}[/red]")
+                console.print("[yellow]Falling back to API mode...[/yellow]")
+                organized = None
+            finally:
+                system_path.unlink(missing_ok=True)
+
+            if organized:
+                ref_path = write_reference_md(
+                    project_path=project.path,
+                    organized_content=organized,
+                    project_name=project_name,
+                    reference_file=cfg.output.reference_file,
+                )
+                console.print(f"\n  [green]Reference.md updated:[/green] {ref_path}")
+                _print_usage(router) if router else None
+                return
+
+    # ---------------------------------------------------------------
+    # API mode (existing behavior) — fallback
+    # ---------------------------------------------------------------
+    if router is None:
+        router = _get_router(cfg)
 
     # ---------------------------------------------------------------
     # Step 1: Scan vault Annotations/ for relevant papers you've read

@@ -172,9 +172,19 @@ ai-secretary init                                    # Interactive setup
 ai-secretary config show                             # Show config
 ai-secretary config sync                             # Auto-discover vault projects → config
 
-ai-secretary papers search                           # Search all projects
-ai-secretary papers search -p "Project Name"         # Search one project
-ai-secretary papers interests                        # Search personal interests
+ai-secretary profile update [--full]                 # Update interest profile (--full for first time)
+ai-secretary profile show                            # Show current interest profile
+
+ai-secretary report daily                            # Daily morning report (deadlines, priorities, reading)
+ai-secretary report reading-list                     # Weekly curated reading list via Claude CLI web search
+
+ai-secretary ticktick setup                          # TickTick OAuth2 setup
+ai-secretary ticktick reading                        # Show TickTick tasks tagged "Reading"
+
+ai-secretary papers search                           # Search all projects (deprecated: use report reading-list)
+ai-secretary papers search -p "Project Name"         # Search one project (deprecated)
+ai-secretary papers interests                        # Search personal interests (deprecated)
+ai-secretary papers reference -p "Project" [--backend claude|api]  # Deep literature search
 
 ai-secretary analyze                                 # Analyze all projects (8-step pipeline)
 ai-secretary analyze -p "Project Name"               # Analyze one project

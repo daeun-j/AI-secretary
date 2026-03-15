@@ -71,10 +71,64 @@
       "status": "failed",
       "completed_at": "2026-03-15T18:28:21.153Z",
       "duration_ms": 55573
+    },
+    {
+      "agent_id": "a50402bf8a2e77112",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T18:52:59.956Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T18:54:49.948Z",
+      "duration_ms": 109992
+    },
+    {
+      "agent_id": "a4cde773a370805e6",
+      "agent_type": "oh-my-claudecode:executor-high",
+      "started_at": "2026-03-15T19:36:28.917Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T19:39:34.308Z",
+      "duration_ms": 185391
+    },
+    {
+      "agent_id": "a847608da1eabe4b4",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T19:36:43.447Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T19:37:33.758Z",
+      "duration_ms": 50311
+    },
+    {
+      "agent_id": "a88f8d18fff9a31d1",
+      "agent_type": "oh-my-claudecode:executor-high",
+      "started_at": "2026-03-15T20:26:55.650Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T20:29:28.445Z",
+      "duration_ms": 152795
+    },
+    {
+      "agent_id": "af57adc450a92a4a6",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T20:33:51.759Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T20:36:28.394Z",
+      "duration_ms": 156635
+    },
+    {
+      "agent_id": "aa8e181db1ab0d902",
+      "agent_type": "oh-my-claudecode:executor",
+      "started_at": "2026-03-15T20:38:59.482Z",
+      "parent_mode": "ultrawork",
+      "status": "failed",
+      "completed_at": "2026-03-15T20:40:18.779Z",
+      "duration_ms": 79297
     }
   ],
-  "total_spawned": 8,
+  "total_spawned": 14,
   "total_completed": 0,
-  "total_failed": 8,
-  "last_updated": "2026-03-15T18:28:21.153Z"
+  "total_failed": 14,
+  "last_updated": "2026-03-15T20:40:18.780Z"
 }

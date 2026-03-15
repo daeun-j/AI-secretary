@@ -6,6 +6,11 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
+- **Interest Profile** — `profile update` scans your reading history (Annotations + Reference/Complete) and generates an evolving interest profile via Claude CLI. Incremental updates (ADD/BOOST/KEEP/DEMOTE) based on what you read, not keyword matching. Profile stored at `~/.ai-secretary/interest_profile.md` and symlinked into the vault at `Agent/interest_profile.md`.
+- **Smart Reading List** — `report reading-list` generates weekly per-project paper recommendations via Claude CLI web search. Includes TickTick reading tasks (subtask items), smart carry-over (1w keep / 2w deprioritize / 3w drop), and ArXiv ID + normalized title deduplication against 500+ vault papers. Organized by: TickTick → Projects → Interests → General/Cross-Project → Exploratory.
+- **Daily Report** — `report daily` generates a morning briefing with deadlines, project priorities, paper status, and today's reading from the weekly reading list.
+- **TickTick Integration** — `ticktick setup` configures OAuth2 and `ticktick reading` shows tasks tagged "Reading" (including subtask items). Papers auto-included in weekly reading list.
+- **Papers Reference via Claude CLI** — `papers reference` now uses Claude CLI web search by default for single-pass literature surveys. Old API pipeline available via `--backend api`.
 - **Dashboard** — `ai-secretary dashboard` shows a Rich terminal overview of all projects: phase, target conference, deadline countdown, context staleness, last search date, and action items. Summary footer shows open questions, potential ideas, and papers this week.
 - **Conference Deadline Tracker** — Project Tracker frontmatter now supports `target_conference`, `deadline`, `deadline_type`, and `notification_date` fields. Dashboard shows countdown with color-coded urgency.
 - **CLI Chat Backends** — `chat` and `idea develop` now support Gemini CLI and Claude CLI as backends via `--backend gemini|claude|api`. Default: Gemini CLI (subscription-based, no per-token cost). Built-in web search, file reading, and code execution replace `<<LOOKUP>>`/`<<SEARCH>>`/`<<ARXIV>>` tags. Configure default in `chat:` section of config.
@@ -45,8 +50,14 @@ ai-secretary init
 # Auto-discover projects from vault
 ai-secretary config sync
 
-# Search papers
-ai-secretary papers search -p "Project Name"
+# Generate/update interest profile (first time: --full)
+ai-secretary profile update --full
+
+# Generate weekly reading list
+ai-secretary report reading-list
+
+# Morning daily report (includes today's reading)
+ai-secretary report daily
 
 # Update AI memory
 ai-secretary memory update
@@ -62,17 +73,23 @@ See [FUNCTIONS.md](FUNCTIONS.md) for the complete command reference and workflow
 
 ## Two Workflows
 
+### Weekly Reading Workflow
+
+`profile update` → `report reading-list` → `report daily` → read papers → `profile update`
+
+Interest profile evolves from reading history. Weekly list is generated via Claude CLI web search against your profile. Daily report surfaces today's reading from the weekly list. After reading, run `profile update` again to record new interests.
+
 ### Idea Track
 
-`papers interests` → `idea new` → `idea develop` → `idea promote` → auto: keywords + papers + context
+`idea new` → `idea develop` → `idea promote` → auto: keywords + papers + context
 
 Raw research ideas start in `Project/idea/potential/`, get developed through adversarial Socratic chat with ArXiv context, then promoted to full projects with automated keyword extraction, literature search, and AI context generation.
 
 ### Project Track
 
-`config sync` → `papers search` → `memory update` → `analyze` → `chat` → iterate
+`config sync` → `report reading-list` → `memory update` → `analyze` → `chat` → iterate
 
-Established projects get weekly paper updates, multi-step AI analysis (8-12 steps with adversarial critique and iterative evidence-backed verification in deep mode), and interactive research discussion with full project context.
+Established projects get weekly paper recommendations via the reading list (replaces `papers search`/`papers interests`), multi-step AI analysis (8-12 steps with adversarial critique and iterative evidence-backed verification in deep mode), and interactive research discussion with full project context.
 
 ## Vault Structure
 

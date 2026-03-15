@@ -12,10 +12,19 @@ ai-secretary
 │   ├── show
 │   ├── sync
 │   └── update [-p PROJECT] [--yes]
+├── profile
+│   ├── update [--full]
+│   └── show
+├── report
+│   ├── daily
+│   └── reading-list
+├── ticktick
+│   ├── setup
+│   └── reading
 ├── papers
-│   ├── search [-p PROJECT] [--max-results N]
-│   ├── interests [-n NAME] [--max-results N]
-│   └── reference -p PROJECT [--max-results N] [--years N] [--vault-only]
+│   ├── search [-p PROJECT] [--max-results N]          (deprecated)
+│   ├── interests [-n NAME] [--max-results N]           (deprecated)
+│   └── reference -p PROJECT [--backend claude|api] [--max-results N] [--years N] [--vault-only]
 ├── analyze [-p PROJECT] [--deep] [--tough]
 ├── chat -p PROJECT [--role ROLE] [--deep] [--backend BACKEND] [--evaluate]
 ├── memory
@@ -103,12 +112,12 @@ config sync → papers search → memory update → analyze → chat → iterate
 ### Recommended Weekly Routine
 
 ```bash
-ai-secretary papers search          # Find new papers across all projects
-ai-secretary papers interests       # Check interest areas for emerging topics
+ai-secretary report reading-list    # Generate weekly curated reading list (replaces papers search/interests)
 ai-secretary memory update          # Refresh AI context for all projects
 ai-secretary analyze -p "Main Project"  # Run full analysis on active project
 # Update Project Tracker.md in Obsidian with progress
 ai-secretary questions check        # Check if new papers answer open questions
+ai-secretary profile update         # Update interest profile from this week's reading
 ```
 
 ---
@@ -131,6 +140,102 @@ Shows a terminal overview of all projects.
 - **Needs Action**: Flags for stale context, approaching deadlines, missing context
 
 **Footer**: Open questions count, potential ideas count, papers found this week.
+
+### Interest Profile
+
+#### `profile update [--full]`
+
+Generates or incrementally updates your research interest profile from reading history.
+
+**Sources scanned**:
+- `Annotations/` — all annotated papers
+- `Reference/Complete/` — papers marked as fully read
+
+**Update modes**:
+- Default (incremental) — reads only recently modified files; applies gradient-style adjustments to existing profile entries (ADD new topics, BOOST rising ones, KEEP stable ones, DEMOTE fading ones)
+- `--full` — re-scans entire reading history; use for initial generation or periodic recalibration
+
+**Profile format**: Markdown document organized by topic area, listing interest level (High/Medium/Low), key papers read, and research themes.
+
+**Storage**:
+- Primary: `~/.ai-secretary/interest_profile.md`
+- Vault symlink: `Agent/interest_profile.md`
+
+**Used by**: `report reading-list` (personalization), `papers reference --backend claude` (deduplication context)
+
+**Flags**:
+- `--full` — Full re-scan instead of incremental update
+
+#### `profile show`
+
+Displays the current interest profile in the terminal.
+
+---
+
+### Reports
+
+#### `report reading-list`
+
+Generates a weekly curated reading list via Claude CLI web search.
+
+**Process**:
+1. Loads interest profile (`~/.ai-secretary/interest_profile.md`)
+2. Loads all vault paper IDs (ArXiv IDs + normalized titles) for deduplication — ~500+ papers
+3. Reads TickTick tasks tagged "Reading" (including subtask items) via TickTick integration
+4. Runs Claude CLI web search with interest profile + project context + existing list carry-over
+5. Deduplicates results against vault (ArXiv ID matching + normalized title matching)
+6. Applies carry-over logic to previous week's list
+
+**Carry-over logic**:
+- 1 week old → keep as-is
+- 2 weeks old → deprioritize (moved to lower section)
+- 3+ weeks old → drop
+
+**Output structure** (`1. Report/Reading_List/YYYY-WNN.md`):
+1. TickTick — tasks from TickTick tagged "Reading"
+2. Projects — recommended papers per active project
+3. Interests — papers for personal interest topics
+4. General / Cross-Project — cross-cutting papers
+5. Exploratory — serendipitous finds outside main areas
+
+**Output**: `1. Report/Reading_List/YYYY-WNN.md` in the vault
+
+#### `report daily`
+
+Generates a morning briefing report.
+
+**Contents**:
+- Upcoming deadlines (from Project Tracker frontmatter)
+- Project priorities and current phase
+- Paper status (recent digests, pending reads)
+- Today's reading — items from the current week's reading list
+
+**Output**: `1. Report/1.Daily/YYYY-MM-DD.md` in the vault
+
+---
+
+### TickTick Integration
+
+#### `ticktick setup`
+
+Interactive OAuth2 setup for TickTick integration.
+
+**Process**:
+1. Prompts for TickTick client ID and secret
+2. Opens browser for OAuth2 authorization
+3. Saves credentials to `~/.ai-secretary/ticktick_credentials.json`
+
+**Run once** after installation. Re-run if credentials expire.
+
+#### `ticktick reading`
+
+Displays TickTick tasks and subtask items tagged "Reading".
+
+**Output**: Table of tasks with title, project, subtask items, and due date.
+
+**Integration**: Reading tasks are automatically included in `report reading-list` generation.
+
+---
 
 ### Setup & Config
 
@@ -177,7 +282,9 @@ Shows diff of proposed changes and asks for confirmation (skip with `--yes`).
 
 ### Paper Search
 
-#### `papers search [-p PROJECT] [--max-results N]`
+#### `papers search [-p PROJECT] [--max-results N]` *(deprecated)*
+
+> **Deprecated**: Use `report reading-list` instead. This command still works but displays a deprecation notice. The reading list provides smarter curation, carry-over logic, TickTick integration, and vault-wide deduplication.
 
 Searches ArXiv and Google Scholar for relevant papers.
 
@@ -196,7 +303,9 @@ Searches ArXiv and Google Scholar for relevant papers.
 - `-p PROJECT` — Search for specific project (default: all projects)
 - `--max-results N` — Max papers per query (default: from config)
 
-#### `papers interests [-n NAME] [--max-results N]`
+#### `papers interests [-n NAME] [--max-results N]` *(deprecated)*
+
+> **Deprecated**: Use `report reading-list` instead. Personal interests are now included automatically in the weekly reading list alongside project papers.
 
 Same as `papers search` but for personal interest topics defined in config.
 
@@ -206,23 +315,22 @@ Same as `papers search` but for personal interest topics defined in config.
 - `-n NAME` — Search specific interest (default: all interests)
 - `--max-results N` — Max papers per query
 
-#### `papers reference -p PROJECT [--max-results N] [--years N] [--vault-only]`
+#### `papers reference -p PROJECT [--backend claude|api] [--max-results N] [--years N] [--vault-only]`
 
-Deep literature search combining vault annotations with ArXiv/Scholar search.
+Deep literature search combining vault annotations with web/ArXiv/Scholar search.
 
-**Process**:
-1. Reads existing annotations from `Annotations/` folder
-2. Searches ArXiv/Scholar for additional papers (unless `--vault-only`)
-3. Groups papers by topic using LLM
-4. Generates organized `Reference.md` with categorical structure
+**Backends**:
+- `claude` (default) — Single-pass literature survey via Claude CLI web search. Reads interest profile + vault paper list for deduplication, then generates organized Reference.md in one shot.
+- `api` — Legacy multi-step pipeline: reads existing annotations, searches ArXiv/Scholar, groups papers by topic using LLM, generates organized `Reference.md`.
 
 **Output**: `Reference.md` with sections like "Motion Synthesis Methods", "Diffusion Models", etc.
 
 **Flags**:
 - `-p PROJECT` — Required: project to analyze
-- `--max-results N` — Max papers per category (default: 20)
-- `--years N` — Limit search to last N years (default: 5)
-- `--vault-only` — Skip external search, only organize vault annotations
+- `--backend [claude|api]` — Backend to use (default: `claude`)
+- `--max-results N` — Max papers per category (default: 20; `api` backend only)
+- `--years N` — Limit search to last N years (default: 5; `api` backend only)
+- `--vault-only` — Skip external search, only organize vault annotations (`api` backend only)
 
 ### Analysis
 
@@ -667,6 +775,9 @@ All output uses Obsidian-compatible markdown with YAML frontmatter, `[[wikilinks
 | Idea file | `0. Idea.md` | Manual or `idea promote` | Research ideas and motivation |
 | TODO list | `5. TODO.md` | Manual | Task tracking |
 | Progression notes | `Progression/*.md` | Manual | Daily progress logs |
+| Weekly reading list | `1. Report/Reading_List/YYYY-WNN.md` | `report reading-list` | Per-section curated papers with carry-over |
+| Daily report | `1. Report/1.Daily/YYYY-MM-DD.md` | `report daily` | Deadlines, priorities, today's reading |
+| Interest profile | `~/.ai-secretary/interest_profile.md` | `profile update` | Topic-organized interest levels + key papers |
 
 ### Obsidian Markdown Features
 
@@ -1031,6 +1142,14 @@ All paper summaries follow 3-bullet-point structure:
 ---
 
 ## Version History
+
+**v2.6** (2026-03-15):
+- Interest Profile system: `profile update [--full]` scans reading history (Annotations + Reference/Complete) and generates/updates `~/.ai-secretary/interest_profile.md` with gradient-style incremental updates (ADD/BOOST/KEEP/DEMOTE). Symlinked to vault `Agent/interest_profile.md`.
+- Weekly Reading List: `report reading-list` generates curated weekly list via Claude CLI web search. Organized by TickTick → Projects → Interests → General → Exploratory. Smart carry-over (1w keep, 2w deprioritize, 3w drop). Deduplicates against ~500+ vault papers via ArXiv ID + normalized title matching. Output: `1. Report/Reading_List/YYYY-WNN.md`.
+- Daily Report: `report daily` generates morning briefing with deadlines, priorities, paper status, and today's reading from the weekly list. Output: `1. Report/1.Daily/YYYY-MM-DD.md`.
+- TickTick Integration: `ticktick setup` (OAuth2) and `ticktick reading` (show tagged tasks). Reading tasks auto-included in weekly reading list generation.
+- `papers reference` new `--backend` flag: `--backend claude` (default, single-pass Claude CLI web search) or `--backend api` (legacy multi-step pipeline). Claude backend uses interest profile + vault dedup.
+- `papers search` and `papers interests` deprecated with notice; replaced by `report reading-list`.
 
 **v2.5** (2026-03-14):
 - Automated `idea promote` pipeline: keyword extraction (LLM), literature search (3-year window), and AI context generation run automatically after project creation
