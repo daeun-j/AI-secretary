@@ -59,45 +59,37 @@ ai-secretary
 
 ## Workflows
 
-### Weekly Report Cycle
-1. Generate your interest profile (first time)
-`ai-secretary profile update --full`
+### Automated Report Cycle
 
-2. Generate weekly reading list (Sunday night)
-`ai-secretary report reading-list`
+Reports run automatically via macOS launchd, or manually via shell aliases:
 
-3. Sync reading list to TickTick
-`ai-secretary ticktick sync --reading-list`
-→ creates TickTick tasks for unchecked reading items (deduplicates automatically)
+| Report | Auto Schedule | Manual Alias | Coverage |
+|--------|--------------|--------------|----------|
+| Daily | Every day 8:00 AM | `day` | Today |
+| Weekly | Every Sunday 8:00 PM | `week` | Monday - Sunday |
+| Monthly | Last day of month 8:00 AM | `month` | 1st - last day |
 
-4. Check your daily report (every morning)
-`ai-secretary report daily`
-→ shows deadlines, priorities, TickTick tasks, today's reading, and AI-powered action plan
+**Daily cycle**: Report generates -> work during day -> write Reflection at end of day -> feeds into tomorrow
 
-4b. Fill out the Reflection section in today's daily report
-→ your reflection will feed into tomorrow's AI insights and the weekly report
+**Weekly cycle** (`week` alias runs all):
+1. `report weekly` -- Focus distribution + AI analysis (Mon-Sun)
+2. `report reading-list` -- Curated papers for next week
+3. `memory update` -- Refresh project AI context
+4. `profile update` -- Incrementally evolve interest profile
+5. Write Reflection -> feeds into next week
 
-5. After reading papers and writing annotations...
-`ai-secretary ticktick sync --completions`
-→ marks completed papers as done in TickTick
-`ai-secretary profile update`
-→ incrementally updates your profile based on what you read
+**Monthly cycle** (`month` alias runs all):
+1. `report monthly` -- Focus distribution + AI strategic assessment (1st-last day)
+2. `profile update --full` -- Full interest profile rebuild from 90 days of reading
 
-6. End-of-week retrospective
-`ai-secretary report weekly`
-→ completed tasks, vault activity, reading progress, AI highlights and next-week priorities
-
-6b. Fill out the Reflection section in the weekly report
-→ your reflection will inform next week's AI insights
-
-7. Repeat weekly
-
-### Monthly Review
-1. Generate monthly report (first of the month)
-`ai-secretary report monthly`
-→ research velocity, project progress, strategic recommendations, auto-generated goals
-
-2. Review AI-suggested goals and adjust project priorities
+**Managing schedules**:
+```bash
+schedule status              # Show all schedule statuses
+schedule on / off            # Enable/disable all
+schedule on daily            # Enable specific schedule
+schedule run weekly          # Run manually right now
+schedule logs daily          # Show recent logs
+```
 
 ### Idea Track (Early-Stage Exploration)
 
@@ -239,56 +231,72 @@ Generates a weekly curated reading list via Claude CLI web search.
 
 #### `report daily [--no-ai]`
 
-Generates a morning briefing report with TickTick task integration and AI-powered insights.
+Generates a morning briefing report. **Scheduled: every day at 8:00 AM.**
 
 **Contents**:
+- Google Calendar schedule with computed **available hours** (9am-10pm working hours, events subtracted, free slots listed)
 - Upcoming deadlines (from Project Tracker frontmatter)
-- Project priorities and current phase
-- Paper status (recent digests, pending reads)
-- Today's reading — items from the current week's reading list
-- TickTick tasks — overdue tasks, tasks due today, high-priority items
-- AI Insights (via Claude CLI) — "Today's Priority" (single focus), "Suggested Tasks" (3-5 concrete checkbox tasks for today based on deadlines, TickTick, paper status, and yesterday's reflection), "Warnings" (urgent items about approaching deadlines or stale context)
-- Reflection section (user fills manually) — feeds into tomorrow's report
+- TickTick tasks — **deadline tasks only** (tasks without due dates are excluded), sorted by priority
+- Project priorities sorted by deadline urgency then phase
+- Papers overview table
+- Today's reading (top 5 unchecked from current reading list)
+- AI Insights (via Claude CLI): "Today's Priority", "Suggested Tasks" (3-5 checkbox tasks), "Warnings"
+- Reflection section — feeds into tomorrow's AI insights
 
-**Output**: `1. Report/1.Daily/YYYY-MM-DD.md` in the vault
+**Output**: `1. Report/1.Daily/YYYY-MM-DD.md`
 
 **Flags**:
 - `--no-ai` — Skip AI insights section (faster, no Claude CLI call)
 
 #### `report weekly [--no-ai]`
 
-Generates a weekly retrospective and lookahead report.
+Generates a weekly retrospective. **Scheduled: every Sunday at 8:00 PM.** Covers Monday-Sunday.
 
 **Contents**:
-- **Retrospective**: Completed tasks from TickTick, vault activity (papers completed, analyses run, digests generated)
-- **Project Status**: Per-project overview with phase, deadline, and recent activity
-- **Reading Progress**: Papers read vs. recommended, carry-over analysis
-- **TickTick Summary**: Completed vs. open tasks for the week
-- **Calendar Lookahead**: Next 7 days of scheduled events
-- **AI Insights** (via Claude CLI): "This Week's Highlights", "Areas Needing Attention", and "Next Week's Plan" (5-7 specific tasks tied to projects, informed by daily reflections from the week)
-- **Reflection** (user fills manually): feeds into next week's report
+- **Focus Distribution** — Detailed tables with visual bars:
+  - Day-by-day hours with bar chart (e.g., `███████░░░░░░░░`)
+  - Time by Project table (hours, %, distribution bar)
+  - Time by Tag table
+  - Time by Task table
+- **TickTick Summary** — Separated into: Deadline Tasks (sorted by due date), Open Tasks (no deadline, sorted by priority), Completed This Week
+- **AI Sections** (one Claude CLI call):
+  - Productivity Analysis — focus hours, daily patterns, category distribution
+  - Project Insights — per-project what changed (file activity, progression notes), trajectory, struggles
+  - Notable Events Next Week — filtered calendar (skip routine, highlight deadlines/talks/visitors)
+  - Advisor's Feedback — PhD advisor perspective with praise, concerns, and one actionable recommendation
+- Action Items
+- Reflection section — feeds into next week's AI analysis
 
-**Output**: `1. Report/2.Weekly/YYYY-WNN.md` in the vault
+**Also runs** (via `week` alias): `reading-list`, `memory update`, `profile update`
+
+**Output**: `1. Report/2.Weekly/YYYY-WNN.md`
 
 **Flags**:
-- `--no-ai` — Skip AI insights section
+- `--no-ai` — Skip AI sections (focus tables still generated)
 
 #### `report monthly [--no-ai]`
 
-Generates a monthly research progress report with velocity metrics and strategic recommendations.
+Generates a monthly strategic assessment. **Scheduled: last day of month at 8:00 AM.** Covers 1st to last day of the calendar month.
 
 **Contents**:
-- **Research Velocity**: Papers completed, analyses run, average papers per week
-- **Project Progress**: Per-project breakdown with phase, deadlines, and activity metrics
-- **TickTick Monthly Summary**: 30-day completed tasks overview
-- **Monthly Reading Digest**: Aggregated from all weekly reading lists in the month
-- **AI Insights** (via Claude CLI): Velocity assessment, progress evaluation, strategic recommendations for the next month
-- **Auto-Generated Goals**: Suggested goals for next month based on current trajectory
+- **Focus Distribution** — Weekly heatmap table:
+  - Weekly aggregated grid (Mon-Sun columns, hours per cell)
+  - Time by Project/Tag/Task tables with hours, percentages, and visual bars
+- **Task Summary** — Completed count, open tasks (with/without deadlines), overdue count
+- **AI Sections** (one Claude CLI call):
+  - Research Progress — per-project what happened based on vault file changes and progression notes
+  - Productivity Trends — focus time patterns, active vs inactive days, allocation alignment
+  - Strategic Assessment — what's working, what's at risk, bottlenecks
+  - Advisor's Feedback — monthly PhD advisor check-in with strategic advice
+  - Goals for Next Month — 5-8 concrete checkbox items tied to projects
+- Reflection section
 
-**Output**: `1. Report/3.Monthly/YYYY-MM.md` in the vault
+**Also runs** (via `month` alias): `profile update --full`
+
+**Output**: `1. Report/3.Monthly/YYYY-MM.md`
 
 **Flags**:
-- `--no-ai` — Skip AI insights and auto-generated goals sections
+- `--no-ai` — Skip AI sections (focus tables and task summary still generated)
 
 ---
 

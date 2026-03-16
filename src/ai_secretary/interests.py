@@ -122,25 +122,43 @@ def scan_skipped_papers(
     vault_path: Path,
     project_names: list[str],
 ) -> list[str]:
-    """Scan for papers with status: Skipped (negative signal)."""
+    """Scan for papers with status: Skipped (negative signal).
+
+    Checks both Reference/ folders across projects and the Annotations/ folder.
+    """
     skipped = []
+    seen: set[str] = set()
+
+    def _check_file(md_file: Path) -> None:
+        try:
+            content = md_file.read_text(encoding="utf-8")
+            if not content.startswith("---"):
+                return
+            end = content.find("---", 3)
+            if end == -1:
+                return
+            meta = yaml.safe_load(content[3:end]) or {}
+            if meta.get("status") == "Skipped":
+                name = md_file.stem
+                if name not in seen:
+                    seen.add(name)
+                    skipped.append(name)
+        except (OSError, yaml.YAMLError):
+            pass
+
+    # Scan Reference/ across projects
     for pname in project_names:
         ref_dir = vault_path / "Project" / pname / "Reference"
-        if not ref_dir.exists():
-            continue
-        for md_file in ref_dir.glob("*.md"):
-            try:
-                content = md_file.read_text(encoding="utf-8")
-                if not content.startswith("---"):
-                    continue
-                end = content.find("---", 3)
-                if end == -1:
-                    continue
-                meta = yaml.safe_load(content[3:end]) or {}
-                if meta.get("status") == "Skipped":
-                    skipped.append(md_file.stem)
-            except (OSError, yaml.YAMLError):
-                continue
+        if ref_dir.exists():
+            for md_file in ref_dir.rglob("*.md"):
+                _check_file(md_file)
+
+    # Scan Annotations/
+    annotations_dir = vault_path / "Annotations"
+    if annotations_dir.exists():
+        for md_file in annotations_dir.rglob("*.md"):
+            _check_file(md_file)
+
     return skipped
 
 

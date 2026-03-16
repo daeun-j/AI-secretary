@@ -6,6 +6,12 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
+- **Automated Scheduling** — Reports now run automatically via macOS launchd. Daily at 8am, weekly Sunday 8pm (Mon-Sun coverage), monthly last day 8am (1st-last day). Manage with `schedule` command (`schedule on/off/status/run/logs`). Shell aliases: `day`, `week`, `month`.
+- **Focus Time Analytics** — Weekly and monthly reports include detailed Focus Distribution tables with daily activity bars (`███░░░`), time by project/tag/task breakdowns with hours, percentages, and visual distribution charts. Data from TickTick pomo timer via V2 API, cached locally.
+- **Revamped Weekly Report** — Focus distribution tables, restructured TickTick summary (deadline/open/completed), AI-powered Productivity Analysis, Project Insights (based on actual file changes, not paper counts), Notable Events (filtered calendar), and Advisor's Feedback.
+- **Revamped Monthly Report** — Weekly heatmap table, task summary, AI-powered Research Progress, Productivity Trends, Strategic Assessment, Advisor's Feedback, and Goals for Next Month.
+- **Calendar Available Hours** — Daily report computes free working hours (9am-10pm) by subtracting calendar events, showing free time slots.
+- **Proper Calendar Boundaries** — Weekly reports cover Monday-Sunday, monthly reports cover 1st to last day of month (not relative "last N days").
 - **Reflection System** — Daily and weekly reports now include a `## Reflection` section. Yesterday's reflection feeds into today's AI insights. Weekly reports aggregate all daily reflections for next-week planning.
 - **TickTick → Vault Sync** — `ticktick sync --from-ticktick` checks off reading list items when completed in TickTick. Default `--all` now includes reverse sync.
 - **Enhanced AI Task Suggestions** — Daily reports generate 3-5 concrete checkbox tasks. Weekly reports generate 5-7 next-week action items tied to specific projects.
@@ -78,15 +84,28 @@ ai-secretary analyze -p "Project Name"
 ai-secretary chat -p "Project Name"
 ```
 
+```bash
+# Enable automated scheduling
+schedule on
+
+# Or run manually with aliases
+day                          # Daily report
+week                         # Weekly: report + reading list + memory + profile
+month                        # Monthly: report + full profile rebuild
+```
+
 See [FUNCTIONS.md](FUNCTIONS.md) for the complete command reference and workflow guide.
 
 ## Two Workflows
 
-### Weekly Reading Workflow
+### Automated Report Cycle (Scheduled)
 
-`profile update` → `report reading-list` → `ticktick sync` → `report daily` → read papers → fill reflection → `ticktick sync --completions` → `profile update` → `report weekly` → fill reflection
+**Daily** (8am): `report daily` -> work -> write Reflection -> feeds into tomorrow
+**Weekly** (Sun 8pm): `report weekly` + `reading-list` + `memory update` + `profile update` -> write Reflection
+**Monthly** (last day 8am): `report monthly` + `profile update --full`
 
-Interest profile evolves from reading history. Weekly list is generated via Claude CLI web search against your profile. `ticktick sync` pushes reading items to TickTick for tracking. Daily report surfaces TickTick tasks, today's reading, and AI-powered prioritization. After reading, sync completions back to TickTick, update your profile, and generate a weekly retrospective.
+Manage with: `schedule status`, `schedule on/off [daily|weekly|monthly]`
+Manual: `day`, `week`, `month` shell aliases
 
 ### Idea Track
 
@@ -128,7 +147,6 @@ Study/
 
 ## Future Ideas
 
-- **Scheduled automation** — launchd/cron for weekly paper search + analysis (config has `schedule` section already)
 - **Zotero auto-add** — automatically import found papers into Zotero library
 - **Cross-project analysis** — find connections between ideas across different projects
 - **Enhanced semantic search** — expand qmd integration for more context types (currently used in analyze and chat)
@@ -144,7 +162,6 @@ Study/
 - **Arxiv/Scholar alerts** — notify when new papers match tracked questions
 - **Literature gap analysis** — identify under-researched areas in your project domains
 - **URL/video knowledge ingestion** — standalone `learn <url>` command that fetches web pages, blog posts, or YouTube lecture transcripts (via subtitle extraction), summarizes them, and files the result into the vault (Reference/ or Annotations/)
-- **Proactive research notifications** — alerts for stale AI_Context, upcoming conference deadlines, new papers matching tracked questions, and unread high-relevance papers
 - **Result caching** — cache paper relevance scores and summaries so re-runs skip already-scored papers. Reduces redundant LLM calls and speeds up incremental searches
 - **Batch API support** — use OpenAI/Gemini batch endpoints (50% cheaper) for non-urgent bulk work like overnight paper scoring and weekly digest generation
 

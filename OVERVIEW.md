@@ -7,6 +7,7 @@ A Python CLI research assistant for a CS PhD student. Integrates Obsidian vault,
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                    DAILY (morning)                        │
+│  Scheduled: every day at 8:00 AM                         │
 │  ai-secretary report daily                               │
 │  -> Calendar + deadlines + TickTick tasks + AI priority  │
 │  -> Available hours computed from calendar (9am-10pm)    │
@@ -36,6 +37,7 @@ A Python CLI research assistant for a CS PhD student. Integrates Obsidian vault,
                      │ accumulates over week
 ┌────────────────────┴────────────────────────────────────┐
 │                  WEEKLY (end of week)                     │
+│  Scheduled: every Sunday at 8:00 PM (covers Mon-Sun)     │
 │  ai-secretary report weekly                              │
 │  -> Focus Distribution tables (daily bars, by project/   │
 │     tag/task with hours, %, visual bars)                 │
@@ -55,6 +57,7 @@ A Python CLI research assistant for a CS PhD student. Integrates Obsidian vault,
                      │ accumulates over month
 ┌────────────────────┴────────────────────────────────────┐
 │                 MONTHLY (end of month)                    │
+│  Scheduled: last day of month at 8:00 AM (1st-last day)  │
 │  ai-secretary report monthly                             │
 │  -> Focus Distribution (weekly heatmap, 30-day stats)    │
 │  -> Task Summary (completed/open/overdue counts)         │
@@ -155,6 +158,7 @@ Claude CLI          ──> AI insights          ──> All 3 report types
 | `ticktick sync` | Weekly | Bidirectional reading list <-> TickTick sync |
 | `profile update` | Monthly | Evolve interest profile for reading lists |
 | `config sync` | When adding projects | Auto-discover vault projects -> config |
+| `schedule` | Manage | Turn on/off automated report scheduling |
 | `dashboard` | Anytime | Terminal overview of all projects |
 
 ## The Feedback Loop
@@ -189,7 +193,48 @@ All reports are written as Obsidian-compatible markdown:
 - Callouts, wikilinks, LaTeX math supported
 - Reflection sections for manual journaling
 
+### Calendar Boundaries
+- Weekly reports cover Monday 00:00 to Sunday 23:59 (ISO week)
+- Monthly reports cover 1st day 00:00 to last day 23:59 of the calendar month
+- All data gathering (vault activity, TickTick completed, project changes, focus time) uses these exact boundaries, not relative "last N days"
+
+## Automated Scheduling
+
+Reports run automatically via macOS launchd:
+
+| Report | Schedule | Coverage |
+|--------|----------|----------|
+| Daily | Every day at 8:00 AM | Today |
+| Weekly | Every Sunday at 8:00 PM | Monday - Sunday |
+| Monthly | Last day of month at 8:00 AM | 1st - last day of month |
+
+Weekly also runs: reading-list, memory update, profile update.
+Monthly also runs: full profile rebuild.
+
+### Managing Schedules
+
+```bash
+schedule status              # Show all schedule statuses
+schedule on                  # Enable all
+schedule off                 # Disable all
+schedule on daily            # Enable daily only
+schedule off weekly          # Disable weekly only
+schedule run daily           # Run a report right now
+schedule logs weekly         # Show recent logs
+```
+
+Scripts: `~/.ai-secretary/scripts/{daily,weekly,monthly,schedule}.sh`
+Logs: `~/.ai-secretary/logs/`
+Plists: `~/Library/LaunchAgents/com.ai-secretary.{daily,weekly,monthly}.plist`
+
+### Shell Aliases
+
+```bash
+day    # Run daily report manually
+week   # Run weekly report + reading list + memory update + profile update
+month  # Run monthly report + full profile rebuild
+```
+
 ## Future Work
-- Automated scheduling (launchd/cron) for daily reports
 - Cross-project analysis (connections between projects)
 - Zotero auto-add integration
