@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import webbrowser
+from datetime import datetime, timezone, timedelta
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlencode, urlparse, parse_qs
@@ -22,7 +23,7 @@ BASE_URL = "https://api.ticktick.com/open/v1"
 AUTH_URL = "https://ticktick.com/oauth/authorize"
 TOKEN_URL = "https://ticktick.com/oauth/token"
 REDIRECT_URI = "http://localhost:18321/callback"
-SCOPES = "tasks:read"
+SCOPES = "tasks:read tasks:write"
 
 
 def _load_config() -> dict:
@@ -209,3 +210,542 @@ def get_tasks_by_tag(tag: str = "Reading") -> list[dict]:
     # Sort by priority (higher first: 5=high, 3=medium, 1=low, 0=none)
     matching_tasks.sort(key=lambda t: t["priority"], reverse=True)
     return matching_tasks
+
+
+# ---------------------------------------------------------------------------
+# Write helpers
+# ---------------------------------------------------------------------------
+
+
+def _api_post(endpoint: str, data: dict) -> dict | list | None:
+    """Make an authenticated POST request with a JSON body to TickTick API."""
+    config = _load_config()
+    token = config.get("access_token")
+    if not token:
+        return None
+
+    url = f"{BASE_URL}{endpoint}"
+    body = json.dumps(data).encode()
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.URLError:
+        return None
+
+
+def _api_delete(endpoint: str) -> bool:
+    """Make an authenticated DELETE request to TickTick API."""
+    config = _load_config()
+    token = config.get("access_token")
+    if not token:
+        return False
+
+    url = f"{BASE_URL}{endpoint}"
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        method="DELETE",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status < 300
+    except urllib.error.URLError:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Task CRUD
+# ---------------------------------------------------------------------------
+
+
+def create_task(
+    title: str,
+    project_id: str | None = None,
+    tags: list[str] | None = None,
+    due_date: str | None = None,
+    content: str | None = None,
+    priority: int = 0,
+) -> dict | None:
+    """Create a single task in TickTick.
+
+    Args:
+        title: Task title (required).
+        project_id: TickTick project ID. If None, goes to inbox.
+        tags: List of tag names to apply.
+        due_date: Due date in ISO format (e.g. '2026-03-15T00:00:00+0000').
+        content: Task notes/description.
+        priority: 0=none, 1=low, 3=medium, 5=high.
+
+    Returns the created task dict or None on error.
+    """
+    body: dict = {"title": title, "priority": priority}
+    if project_id is not None:
+        body["projectId"] = project_id
+    if tags is not None:
+        body["tags"] = tags
+    if due_date is not None:
+        body["dueDate"] = due_date
+    if content is not None:
+        body["content"] = content
+
+    result = _api_post("/task", body)
+    return result if isinstance(result, dict) else None
+
+
+def complete_task(project_id: str, task_id: str) -> bool:
+    """Mark a task as complete.
+
+    Returns True on success.
+    """
+    return _api_post(f"/project/{project_id}/task/{task_id}/complete", {}) is not None
+
+
+def delete_task(project_id: str, task_id: str) -> bool:
+    """Delete a task (move to trash).
+
+    Returns True on success.
+    """
+    return _api_delete(f"/project/{project_id}/task/{task_id}")
+
+
+# ---------------------------------------------------------------------------
+# Bulk query helpers
+# ---------------------------------------------------------------------------
+
+
+def get_all_tasks(include_completed: bool = False) -> list[dict]:
+    """Get all tasks across all projects.
+
+    Args:
+        include_completed: If True, include completed (status=2) tasks.
+
+    Returns list of task dicts with added "project_name" field,
+    sorted by priority (desc) then dueDate (asc).
+    """
+    projects = get_all_projects()
+    if not projects:
+        return []
+
+    project_names = {p["id"]: p.get("name", "") for p in projects}
+    all_tasks: list[dict] = []
+
+    for project in projects:
+        for task in get_project_tasks(project["id"]):
+            if not include_completed and task.get("status", 0) != 0:
+                continue
+            task = dict(task)  # shallow copy to add project_name
+            task["project_name"] = project_names.get(task.get("projectId", ""), "")
+            all_tasks.append(task)
+
+    all_tasks.sort(
+        key=lambda t: (-(t.get("priority") or 0), t.get("dueDate") or "9999"),
+    )
+    return all_tasks
+
+
+def _parse_ticktick_date(date_str: str) -> datetime | None:
+    """Parse TickTick date string to datetime.
+
+    TickTick uses formats like '2026-03-15T00:00:00.000+0000'.
+    """
+    if not date_str:
+        return None
+    try:
+        # Normalise timezone offset: +0000 → +00:00
+        normalised = date_str
+        if len(date_str) > 5 and date_str[-5] in ("+", "-") and ":" not in date_str[-5:]:
+            normalised = date_str[:-2] + ":" + date_str[-2:]
+        return datetime.fromisoformat(normalised)
+    except ValueError:
+        try:
+            return datetime.strptime(date_str[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+
+def get_tasks_due_today() -> list[dict]:
+    """Get all active tasks due today."""
+    today_str = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
+    result: list[dict] = []
+    for task in get_all_tasks():
+        due = task.get("dueDate", "")
+        if due and due.startswith(today_str):
+            result.append(task)
+    return result
+
+
+def get_overdue_tasks() -> list[dict]:
+    """Get all active tasks that are past their due date."""
+    today_str = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
+    result: list[dict] = []
+    for task in get_all_tasks():
+        due = task.get("dueDate", "")
+        if not due:
+            continue
+        dt = _parse_ticktick_date(due)
+        if dt and dt.strftime("%Y-%m-%d") < today_str:
+            result.append(task)
+    return result
+
+
+def get_completed_tasks(days: int = 7) -> list[dict]:
+    """Get tasks completed within the last N days.
+
+    Falls back to modifiedTime if completedTime is not available.
+    """
+    cutoff = datetime.now(tz=timezone.utc) - timedelta(days=days)
+    result: list[dict] = []
+    for task in get_all_tasks(include_completed=True):
+        if task.get("status") != 2:
+            continue
+        ts_str = task.get("completedTime") or task.get("modifiedTime", "")
+        dt = _parse_ticktick_date(ts_str)
+        if dt:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt >= cutoff:
+                result.append(task)
+    return result
+
+
+def search_tasks_local(query: str) -> list[dict]:
+    """Search all active tasks by case-insensitive substring match on title or content."""
+    q = query.lower()
+    return [
+        t for t in get_all_tasks()
+        if q in (t.get("title") or "").lower() or q in (t.get("content") or "").lower()
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Reading-list sync
+# ---------------------------------------------------------------------------
+
+
+def find_task_by_title(title_query: str) -> dict | None:
+    """Find the first active task whose title contains the query (case-insensitive).
+
+    Returns the task dict or None.
+    """
+    q = title_query.lower()
+    for task in get_all_tasks():
+        if q in (task.get("title") or "").lower():
+            return task
+    return None
+
+
+def sync_reading_list_to_ticktick(
+    reading_items: list[dict],
+    project_id: str | None = None,
+) -> dict:
+    """Sync reading list items to TickTick tasks.
+
+    Args:
+        reading_items: List of dicts with "title", "checked", "category" keys
+            (from interests.get_current_reading_list).
+        project_id: Optional TickTick project ID. If None, tasks go to inbox.
+
+    Returns dict: {"created": N, "skipped": N, "already_exists": N}
+    """
+    existing_titles = [(t.get("title") or "").lower() for t in get_all_tasks()]
+    created = skipped = already_exists = 0
+
+    for item in reading_items:
+        if item.get("checked"):
+            skipped += 1
+            continue
+        title = item.get("title", "").strip()
+        if not title:
+            skipped += 1
+            continue
+
+        tl = title.lower()
+        if any(tl in et or et in tl for et in existing_titles):
+            already_exists += 1
+            continue
+
+        category = item.get("category", "")
+        tags = ["Reading"] + ([category] if category else [])
+        task = create_task(
+            title=title,
+            project_id=project_id,
+            tags=tags,
+            content=f"Category: {category}" if category else None,
+        )
+        if task:
+            created += 1
+            existing_titles.append(tl)
+        else:
+            skipped += 1
+
+    return {"created": created, "skipped": skipped, "already_exists": already_exists}
+
+
+# ---------------------------------------------------------------------------
+# Focus / Pomo data (V2 API via ticktick-sdk)
+# ---------------------------------------------------------------------------
+
+
+_V2_SESSION_PATH = Path.home() / ".ai-secretary" / "ticktick_v2_session.json"
+
+
+def _v2_login(username: str, password: str) -> dict | None:
+    """Authenticate with TickTick V2 API and return session cookies.
+
+    Caches the session token to avoid repeated logins (and rate limits).
+    Returns dict of cookies on success, None on failure.
+    """
+    # Try cached session first
+    cached = _v2_load_session()
+    if cached:
+        return cached
+
+    import http.cookiejar
+
+    url = "https://api.ticktick.com/api/v2/user/signon?wc=true&remember=true"
+    body = json.dumps({"username": username, "password": password}).encode()
+
+    cookie_jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(cookie_jar),
+    )
+
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (rv:145.0) Firefox/145.0",
+            "X-Device": json.dumps({
+                "platform": "web",
+                "version": 6430,
+                "id": "ai-secretary-focus",
+            }),
+        },
+        method="POST",
+    )
+    try:
+        with opener.open(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode())
+            cookies = {c.name: c.value for c in cookie_jar}
+            if data.get("token"):
+                cookies["t"] = data["token"]
+            if cookies:
+                _v2_save_session(cookies)
+            return cookies if cookies else None
+    except (urllib.error.URLError, json.JSONDecodeError):
+        return None
+
+
+def _v2_load_session() -> dict | None:
+    """Load cached V2 session if it exists and is not expired (24h TTL)."""
+    if not _V2_SESSION_PATH.exists():
+        return None
+    try:
+        data = json.loads(_V2_SESSION_PATH.read_text(encoding="utf-8"))
+        saved_at = data.get("saved_at", "")
+        cookies = data.get("cookies", {})
+        if not cookies:
+            return None
+        # Check TTL (24 hours)
+        from datetime import timezone as tz
+        saved_dt = datetime.fromisoformat(saved_at)
+        if datetime.now(tz.utc) - saved_dt.replace(tzinfo=tz.utc) > timedelta(hours=24):
+            _V2_SESSION_PATH.unlink(missing_ok=True)
+            return None
+        return cookies
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def _v2_save_session(cookies: dict) -> None:
+    """Save V2 session cookies to cache file."""
+    try:
+        from datetime import timezone as tz
+        data = {
+            "cookies": cookies,
+            "saved_at": datetime.now(tz.utc).isoformat(),
+        }
+        _V2_SESSION_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _V2_SESSION_PATH.write_text(
+            json.dumps(data, indent=2), encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _v2_get(endpoint: str, cookies: dict) -> list | dict | None:
+    """Make a GET request to the TickTick V2 API with session cookies."""
+    url = f"https://api.ticktick.com/api/v2{endpoint}"
+    cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Cookie": cookie_str,
+            "User-Agent": "Mozilla/5.0 (rv:145.0) Firefox/145.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            # Session expired — clear cache so next call re-authenticates
+            _V2_SESSION_PATH.unlink(missing_ok=True)
+        return None
+    except (urllib.error.URLError, json.JSONDecodeError):
+        return None
+
+
+_FOCUS_CACHE_DIR = Path.home() / ".ai-secretary" / "focus_cache"
+
+
+def _focus_cache_path(days: int, start_date: str | None = None, end_date: str | None = None) -> Path:
+    """Return the cache file path for a given date range or days."""
+    if start_date and end_date:
+        return _FOCUS_CACHE_DIR / f"focus_{start_date}_{end_date}.json"
+    return _FOCUS_CACHE_DIR / f"focus_{days}d.json"
+
+
+def _save_focus_cache(days: int, data: dict, start_date: str | None = None, end_date: str | None = None) -> None:
+    """Save focus data to cache with timestamp."""
+    try:
+        _FOCUS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        from datetime import timezone as tz
+        cache = {"fetched_at": datetime.now(tz.utc).isoformat(), "data": data}
+        _focus_cache_path(days, start_date=start_date, end_date=end_date).write_text(
+            json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _load_focus_cache(days: int, max_age_hours: int = 6, start_date: str | None = None, end_date: str | None = None) -> dict | None:
+    """Load focus data from cache if fresh enough."""
+    path = _focus_cache_path(days, start_date=start_date, end_date=end_date)
+    if not path.exists():
+        return None
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))
+        from datetime import timezone as tz
+        fetched = datetime.fromisoformat(cache["fetched_at"])
+        age = datetime.now(tz.utc) - fetched.replace(tzinfo=tz.utc)
+        if age > timedelta(hours=max_age_hours):
+            return None
+        return cache.get("data")
+    except (OSError, json.JSONDecodeError, ValueError, KeyError):
+        return None
+
+
+def get_focus_data(
+    days: int = 7,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict:
+    """Get focus/pomo data from TickTick V2 API.
+
+    Args:
+        days: Fallback lookback window if start_date/end_date not provided.
+        start_date: Start date as YYYYMMDD string (inclusive).
+        end_date: End date as YYYYMMDD string (inclusive).
+
+    Requires 'username' and 'password' fields in ticktick.json config.
+    Uses direct HTTP calls to V2 API (no external dependencies).
+    Caches results for 6 hours to avoid repeated API calls and rate limits.
+
+    Returns:
+        Dict with:
+            available: bool
+            total_minutes: int
+            daily: list of {day: str, duration: int}
+            by_tag: dict of {tag: minutes}
+            by_project: dict of {project: minutes}
+            by_task: dict of {task: minutes}
+    """
+    empty: dict = {
+        "available": False, "total_minutes": 0,
+        "daily": [], "by_tag": {}, "by_project": {}, "by_task": {},
+    }
+
+    # Try cache first
+    cached = _load_focus_cache(days, start_date=start_date, end_date=end_date)
+    if cached and cached.get("available"):
+        return cached
+
+    config = _load_config()
+    username = config.get("username", "")
+    password = config.get("password", "")
+    if not username or not password:
+        return empty
+
+    try:
+        from datetime import date
+
+        cookies = _v2_login(username, password)
+        if not cookies:
+            return empty
+
+        if start_date and end_date:
+            start_str = start_date
+            end_str = end_date
+        else:
+            end = date.today()
+            start = end - timedelta(days=days)
+            start_str = start.strftime("%Y%m%d")
+            end_str = end.strftime("%Y%m%d")
+
+        # Fetch heatmap
+        heatmap_raw = _v2_get(
+            f"/pomodoros/statistics/heatmap/{start_str}/{end_str}", cookies,
+        )
+
+        # Fetch distribution
+        dist_raw = _v2_get(
+            f"/pomodoros/statistics/dist/{start_str}/{end_str}", cookies,
+        )
+
+        # Parse heatmap
+        daily = []
+        total_minutes = 0
+        if isinstance(heatmap_raw, list):
+            for entry in heatmap_raw:
+                dur = entry.get("duration", 0) if isinstance(entry, dict) else 0
+                day = entry.get("day", "") if isinstance(entry, dict) else ""
+                daily.append({"day": str(day), "duration": dur})
+                total_minutes += dur
+
+        # Parse distribution
+        by_tag: dict = {}
+        by_project: dict = {}
+        by_task: dict = {}
+        if isinstance(dist_raw, dict):
+            by_tag = dist_raw.get("tagDurations", {})
+            by_project = dist_raw.get("projectDurations", {})
+            by_task = dist_raw.get("taskDurations", {})
+
+        result = {
+            "available": True,
+            "total_minutes": total_minutes,
+            "daily": daily,
+            "by_tag": by_tag if isinstance(by_tag, dict) else {},
+            "by_project": by_project if isinstance(by_project, dict) else {},
+            "by_task": by_task if isinstance(by_task, dict) else {},
+        }
+
+        _save_focus_cache(days, result, start_date=start_date, end_date=end_date)
+        return result
+
+    except Exception as exc:
+        import sys
+        print(f"Warning: get_focus_data failed: {exc}", file=sys.stderr)
+        return empty

@@ -45,6 +45,8 @@ src/ai_secretary/
     idea_analyzer.py   # Multi-step idea analysis pipeline (8-12 steps)
   memory/
     context.py         # Per-project persistent AI context
+  reports.py             # Report generation: daily, weekly, monthly (TickTick + Claude CLI AI insights)
+  ticktick.py            # TickTick API: OAuth2, task CRUD, reading list sync, bidirectional sync
 tests/
   conftest.py
   test_vault_reader.py
@@ -122,6 +124,35 @@ The analyzer reads:
 - AI can use `<<ARXIV: query>>` to search ArXiv live for papers not in the vault (top 5, relevance-sorted, 3-year window, no LLM scoring)
 - `/add` command loads full content (no truncation) from URLs or vault files
 
+### Report System (`reports.py`)
+Report generation is centralized in `reports.py` with shared helpers:
+- `_gather_project_data()` — collects project status, deadlines, paper counts, phase info
+- TickTick context helpers — load overdue/due-today/completed tasks from TickTick API
+- Vault activity helpers — count papers completed, analyses run, digests generated in a time window
+- Claude CLI integration — all three report types (daily, weekly, monthly) optionally generate an AI insights section by invoking Claude CLI with report data as context. The `--no-ai` flag skips this step.
+
+**Daily report** includes TickTick tasks (overdue, due today, high priority), AI-powered "Today's Priority" (single focus), "Suggested Tasks" (3-5 concrete checkbox tasks), and "Warnings" (urgent items). Yesterday's reflection is included as context for AI insights. Ends with a `## Reflection` section for manual journaling.
+**Weekly report** includes retrospective (completed tasks, vault activity), project status, reading progress, TickTick summary, calendar lookahead, and AI highlights including "Next Week's Plan" (5-7 concrete checkbox tasks tied to projects). Daily reflections from the week are included as AI insights context. Ends with a `## Reflection` section for manual journaling.
+**Monthly report** includes research velocity metrics, per-project progress, 30-day TickTick summary, monthly reading digest, AI strategic recommendations, and auto-generated goals.
+
+### Reflection System
+Daily and weekly reports include a `## Reflection` section at the end for manual journaling. Reflections feed into subsequent AI insights:
+- **Daily**: Yesterday's reflection → today's AI task suggestions and priorities
+- **Weekly**: All daily reflections from the week → weekly retrospective and next-week planning
+
+### TickTick Bidirectional Sync
+The `ticktick.py` module supports both read and write operations:
+- **Read**: `get_reading_tasks()`, `get_all_tasks()`, `get_tasks_due_today()`, `get_overdue_tasks()`, `get_completed_tasks()`
+- **Write**: `create_task()`, `complete_task()`, `delete_task()`
+- **Sync**: `sync_reading_list_to_ticktick()` parses the latest reading list markdown and creates TickTick tasks for unchecked items. Title-based deduplication via `find_task_by_title()` prevents duplicates.
+- **Search**: `find_task_by_title()`, `search_tasks_local()` for local task matching
+
+The `ticktick sync` CLI command orchestrates bidirectional sync:
+1. `--reading-list`: Vault reading list items → new TickTick tasks (tagged "Reading")
+2. `--completions`: Completed vault papers → TickTick task completions
+3. `--all` (default): Runs both directions
+4. `--from-ticktick`: Completed TickTick Reading tasks → check off vault reading list items
+
 ### Paper Summary Format
 3 bullet points per paper:
 - **What**: Core contribution (1 sentence)
@@ -175,11 +206,17 @@ ai-secretary config sync                             # Auto-discover vault proje
 ai-secretary profile update [--full]                 # Update interest profile (--full for first time)
 ai-secretary profile show                            # Show current interest profile
 
-ai-secretary report daily                            # Daily morning report (deadlines, priorities, reading)
+ai-secretary report daily [--no-ai]                   # Daily report (deadlines, TickTick tasks, AI insights)
+ai-secretary report weekly [--no-ai]                  # Weekly retrospective (completed tasks, vault activity, AI insights)
+ai-secretary report monthly [--no-ai]                 # Monthly progress (velocity metrics, strategic recommendations)
 ai-secretary report reading-list                     # Weekly curated reading list via Claude CLI web search
 
 ai-secretary ticktick setup                          # TickTick OAuth2 setup
 ai-secretary ticktick reading                        # Show TickTick tasks tagged "Reading"
+ai-secretary ticktick sync                           # Bidirectional sync: reading list ↔ TickTick (default: --all)
+ai-secretary ticktick sync --reading-list            # Push unchecked reading items → TickTick tasks
+ai-secretary ticktick sync --completions             # Detect completed vault papers → complete TickTick tasks
+ai-secretary ticktick sync --from-ticktick           # Sync completed TickTick tasks → vault reading list
 
 ai-secretary papers search                           # Search all projects (deprecated: use report reading-list)
 ai-secretary papers search -p "Project Name"         # Search one project (deprecated)
@@ -231,6 +268,11 @@ Study/
       AI_Discussion/       # Saved chat discussions
     idea/                  # Personal interests output folder
       <InterestName>/
+  1. Report/
+    1.Daily/               # Daily morning briefings (YYYY-MM-DD.md)
+    2.Weekly/              # Weekly retrospectives (YYYY-WNN.md)
+    3.Monthly/             # Monthly progress reports (YYYY-MM.md)
+    Reading_List/          # Weekly curated reading lists (YYYY-WNN.md)
   Annotations/
     <TopicFolder>/         # e.g., Motion/, Diffusion/, 3D CV/
       <PaperName>.md       # Paper annotations with frontmatter

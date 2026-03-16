@@ -554,6 +554,82 @@ def update_reading_tracker(vault_path: Path) -> dict[str, list[str]]:
     return {"carry_over": carry_over, "deprioritize": deprioritize, "drop": drop}
 
 
+def _normalize_reading_list_output(content: str) -> str:
+    """Post-process Claude CLI reading list output to fix formatting issues.
+
+    Fixes:
+    - Removes Claude's thinking/meta-commentary text
+    - Adds missing ``- [ ] **Title**`` checkbox lines for orphaned ArXiv/URL entries
+      by looking up paper titles from the Sources section at the bottom
+    """
+    import re as _re
+
+    lines = content.splitlines()
+
+    # ── Pass 1: extract URL→title mapping from Sources section ──
+    sources: dict[str, str] = {}
+    in_sources = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "## Sources" or stripped == "# Sources":
+            in_sources = True
+            continue
+        if in_sources:
+            # Format: - **Title** — URL  or  - **Title** — [URL](URL)
+            m = _re.match(
+                r"^-\s+\*\*(.+?)\*\*\s*[—–-]+\s*"
+                r"(?:\[)?(https?://[^\s\]\)]+)",
+                stripped,
+            )
+            if m:
+                sources[m.group(2).strip()] = m.group(1).strip()
+
+    # ── Pass 2: remove pre-content thinking text ──
+    cleaned: list[str] = []
+    found_heading = False
+    for line in lines:
+        stripped = line.strip()
+        if not found_heading:
+            if stripped.startswith("#"):
+                found_heading = True
+                cleaned.append(line)
+            elif not stripped:
+                cleaned.append(line)
+            # Skip non-heading, non-empty lines before first heading (thinking text)
+            continue
+        else:
+            cleaned.append(line)
+
+    # ── Pass 3: fix orphaned ArXiv/URL lines ──
+    result: list[str] = []
+    i = 0
+    while i < len(cleaned):
+        stripped = cleaned[i].strip()
+
+        # Detect indented ArXiv/URL line (starts with spaces + ArXiv: or URL:)
+        is_url_line = _re.match(r"^\s+(ArXiv|URL):\s*(https?://\S+)", cleaned[i])
+        if is_url_line:
+            # Check if the previous non-empty line already has a checkbox
+            has_checkbox = False
+            for j in range(len(result) - 1, -1, -1):
+                prev = result[j].strip()
+                if prev:
+                    if "- [ ]" in prev or "- [x]" in prev:
+                        has_checkbox = True
+                    break
+
+            if not has_checkbox:
+                url = is_url_line.group(2).strip()
+                title = sources.get(url)
+                if title:
+                    result.append(f"- [ ] **{title}**")
+
+        result.append(cleaned[i])
+        i += 1
+
+    return "\n".join(result)
+
+
 def generate_reading_list(
     vault_path: Path,
     project_names: list[str],
@@ -691,45 +767,64 @@ PERSONAL INTERESTS:
 {ticktick_text}
 SEARCH FOR PAPERS using your web search capability.
 
-You MUST organize the output with these EXACT sections in this order:
+STRICT FORMAT RULE — EVERY paper entry MUST follow this EXACT format with NO exceptions:
+- [ ] **Full Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
+  Why: One sentence explaining relevance to this project/interest
+
+NEVER output an ArXiv URL or "Why:" line without a `- [ ]` checkbox line directly above it.
+NEVER output any thinking, commentary, or meta-text (e.g., "Let me search...", "Now I have all papers...").
+Output ONLY the structured reading list with no preamble or conclusion.
+
+Organize the output with these EXACT sections in this order:
 
 # Projects
-For EACH project listed above (include ALL of them), create a subsection with 1-3 papers:
+For EACH project listed above (include ALL of them), create a subsection with 1-3 NEW papers:
 
 ## [Project Name] (Phase, deadline info)
-- [ ] **Paper Title** (Authors, Year)
-  ArXiv/URL: [full URL here]
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
   Why: (1 sentence explaining relevance to THIS project)
+
+If there are carry-over papers from last week for this project, include them AFTER the new papers:
+
+**↩ Carry-over (unchecked 1 week):**
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
+  Why: (1 sentence)
+
+**⤵ Deprioritized (unchecked 2 weeks):**
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
+  Why: (1 sentence)
 
 # Interests
 Based on the researcher's interest profile and personal interests, create subsections \
-for interest topics you find relevant papers for. Use your judgment to name subsections \
-based on the interest profile's "Active Research Directions" and the personal interests above:
+for interest topics you find relevant papers for:
 
 ## [Interest Topic]
-- [ ] **Paper Title** (Authors, Year)
-  ArXiv/URL: [full URL here]
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
   Why: (1 sentence)
 
 # General / Cross-Project
 Papers that span multiple projects or don't fit a single project:
 
-## General / Cross-Project
-- [ ] **Paper Title** (Authors, Year)
-  ArXiv/URL: [full URL here]
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
   Why: (1 sentence)
 
 # Exploratory
 Papers from adjacent fields, classic landmark papers, or intellectually stimulating reads:
 
-## Exploratory
-- [ ] **Paper Title** (Authors, Year)
-  ArXiv/URL: [full URL here]
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
   Why: (1 sentence)
 
 IMPORTANT RULES:
+- EVERY paper MUST have a `- [ ]` checkbox line with a `**bold title**` — NO EXCEPTIONS
 - You MUST include a subsection for EVERY project listed above, even if you only find 1 paper
-- If a carry-over paper from last week is still relevant, include it again under its project
+- If a carry-over paper is still relevant, include it again under its project with the carry-over label
 - DO NOT make up papers. Use your web search to find REAL papers with real ArXiv IDs or URLs
 - If you cannot find enough papers via search, include fewer rather than hallucinating
 - Papers in the user's TickTick reading list are handled separately — do NOT duplicate them
@@ -763,42 +858,75 @@ At the end, include:
     finally:
         system_path.unlink(missing_ok=True)
 
+    reading_list_body = _normalize_reading_list_output(reading_list_body)
+
     # Post-generation dedup: filter out papers already in vault
     if vault_papers:
-        filtered_lines = []
-        removed = 0
-        for line in reading_list_body.splitlines():
-            # Check if this line contains a paper we already have
-            skip = False
+        # Parse into paper blocks: each block = checkbox line + following indented lines
+        all_lines = reading_list_body.splitlines()
+        blocks: list[tuple[int, int, str, str]] = []  # (start, end, title, arxiv_id)
+        i = 0
+        while i < len(all_lines):
+            line = all_lines[i]
             if "- [ ]" in line and "**" in line:
-                line_lower = line.lower()
-                # Check ArXiv ID match
-                arxiv_match = re.search(r"arxiv\.org/abs/(\d+\.\d+)", line_lower)
-                if arxiv_match and arxiv_match.group(1) in vault_arxiv_ids:
-                    skip = True
-                    removed += 1
-                # Check normalized title match (fuzzy — check if any vault title words are a substring)
-                if not skip:
-                    title_match = re.search(r"\*\*(.+?)\*\*", line)
-                    if title_match:
-                        paper_title = _normalize_paper_title(title_match.group(1))
-                        # Check if any vault paper title has significant overlap
-                        for vt in vault_normalized:
-                            # Match if the core words overlap significantly
-                            paper_words = set(paper_title.split()) - {"the", "a", "an", "of", "for", "in", "on", "and", "with", "to", "from", "by"}
-                            vault_words = set(vt.split()) - {"the", "a", "an", "of", "for", "in", "on", "and", "with", "to", "from", "by"}
-                            if len(paper_words) >= 3 and len(paper_words & vault_words) >= 3:
-                                skip = True
-                                removed += 1
-                                break
-            if not skip:
-                filtered_lines.append(line)
-            # Also skip the next 1-2 lines (ArXiv URL, Why) if we skipped the checkbox line
-            elif skip:
-                # Mark to skip following indented lines
-                pass
+                block_start = i
+                title_match = re.search(r"\*\*(.+?)\*\*", line)
+                block_title = title_match.group(1) if title_match else ""
+                block_arxiv = ""
+                # Collect following indented/associated lines (ArXiv, Why, etc.)
+                j = i + 1
+                while j < len(all_lines):
+                    next_line = all_lines[j].strip()
+                    if not next_line or next_line.startswith("- [ ]") or next_line.startswith("- [x]") or next_line.startswith("#") or next_line.startswith("**"):
+                        break
+                    # Extract ArXiv ID from the block's URL line
+                    aid = re.search(r"arxiv\.org/abs/(\d+\.\d+)", next_line)
+                    if aid:
+                        block_arxiv = aid.group(1)
+                    j += 1
+                blocks.append((block_start, j, block_title, block_arxiv))
+                i = j
+            else:
+                i += 1
 
+        # Determine which blocks to remove
+        remove_ranges: set[tuple[int, int]] = set()
+        removed = 0
+        stopwords = {"the", "a", "an", "of", "for", "in", "on", "and", "with", "to", "from", "by"}
+        for block_start, block_end, block_title, block_arxiv in blocks:
+            # Check 1: ArXiv ID match
+            if block_arxiv and block_arxiv in vault_arxiv_ids:
+                remove_ranges.add((block_start, block_end))
+                removed += 1
+                continue
+            # Check 2: Title match (handles both short and long titles)
+            if block_title:
+                paper_norm = _normalize_paper_title(block_title)
+                paper_words = set(paper_norm.split()) - stopwords
+                for vt in vault_normalized:
+                    vault_words = set(vt.split()) - stopwords
+                    if not paper_words or not vault_words:
+                        continue
+                    overlap = paper_words & vault_words
+                    # Short titles (1-2 words): any word match counts
+                    if len(paper_words) <= 2:
+                        if overlap and any(len(w) >= 4 for w in overlap):
+                            remove_ranges.add((block_start, block_end))
+                            removed += 1
+                            break
+                    # Long titles (3+ words): require 3+ word overlap
+                    elif len(overlap) >= 3:
+                        remove_ranges.add((block_start, block_end))
+                        removed += 1
+                        break
+
+        # Rebuild without removed blocks
         if removed > 0:
+            filtered_lines = []
+            for idx, line in enumerate(all_lines):
+                if any(start <= idx < end for start, end in remove_ranges):
+                    continue
+                filtered_lines.append(line)
             reading_list_body = "\n".join(filtered_lines)
 
     # Build the final markdown with frontmatter

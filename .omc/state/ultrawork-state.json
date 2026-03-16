@@ -1,7 +1,7 @@
 {
   "active": true,
-  "started_at": "2026-03-15T19:35:00.003Z",
-  "original_prompt": "ultrawork. Yes, go ahead. But current reading-list generation also has some bugs as well. \n1. Ticktick reading list. It retrieves the title but not the contents. I usually list papers as contents.\n2. Still overlapping same papers that I already read and summarize at my './Annotations/' and './Reference', e.g., SynchViolinst.",
+  "started_at": "2026-03-16T15:21:54.631Z",
+  "original_prompt": "ultrawork. In the daily report, we need to fix couple of things\n1. You just retrieve all the 'tasks' from ticktick and then sorted by priority. But ticktick task has 'priority' and 'deadline'. If task doesn't have deadline then, don't bring them.\n2. Don't overuse 'bold' this reduce readibility\n3. From Google Calendar schedule, can't you also compute some possible hours that I can use today? My working our is 9:00 am to 10:00 pm. I already include lunch and dinner time.",
   "reinforcement_count": 0,
-  "last_checked_at": "2026-03-15T19:35:00.004Z"
+  "last_checked_at": "2026-03-16T15:21:54.636Z"
 }

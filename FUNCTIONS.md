@@ -16,11 +16,14 @@ ai-secretary
 │   ├── update [--full]
 │   └── show
 ├── report
-│   ├── daily
+│   ├── daily [--no-ai]
+│   ├── weekly [--no-ai]
+│   ├── monthly [--no-ai]
 │   └── reading-list
 ├── ticktick
 │   ├── setup
-│   └── reading
+│   ├── reading
+│   └── sync [--reading-list] [--completions] [--from-ticktick] [--all]
 ├── papers
 │   ├── search [-p PROJECT] [--max-results N]          (deprecated)
 │   ├── interests [-n NAME] [--max-results N]           (deprecated)
@@ -56,22 +59,45 @@ ai-secretary
 
 ## Workflows
 
-### Weekly Report
+### Weekly Report Cycle
 1. Generate your interest profile (first time)
 `ai-secretary profile update --full`
 
 2. Generate weekly reading list (Sunday night)
 `ai-secretary report reading-list`
 
-3. Check your daily report (every morning)
-`ai-secretary report daily`
-→ shows deadlines, priorities, and today's reading from the list
+3. Sync reading list to TickTick
+`ai-secretary ticktick sync --reading-list`
+→ creates TickTick tasks for unchecked reading items (deduplicates automatically)
 
-4. After reading papers and writing annotations...
+4. Check your daily report (every morning)
+`ai-secretary report daily`
+→ shows deadlines, priorities, TickTick tasks, today's reading, and AI-powered action plan
+
+4b. Fill out the Reflection section in today's daily report
+→ your reflection will feed into tomorrow's AI insights and the weekly report
+
+5. After reading papers and writing annotations...
+`ai-secretary ticktick sync --completions`
+→ marks completed papers as done in TickTick
 `ai-secretary profile update`
 → incrementally updates your profile based on what you read
 
-5. Repeat weekly
+6. End-of-week retrospective
+`ai-secretary report weekly`
+→ completed tasks, vault activity, reading progress, AI highlights and next-week priorities
+
+6b. Fill out the Reflection section in the weekly report
+→ your reflection will inform next week's AI insights
+
+7. Repeat weekly
+
+### Monthly Review
+1. Generate monthly report (first of the month)
+`ai-secretary report monthly`
+→ research velocity, project progress, strategic recommendations, auto-generated goals
+
+2. Review AI-suggested goals and adjust project priorities
 
 ### Idea Track (Early-Stage Exploration)
 
@@ -113,11 +139,22 @@ config sync → papers search → memory update → analyze → chat → iterate
 
 ```bash
 ai-secretary report reading-list    # Generate weekly curated reading list (replaces papers search/interests)
+ai-secretary ticktick sync          # Sync reading list → TickTick + mark completed papers
+ai-secretary report daily           # Morning briefing with TickTick tasks + AI insights
 ai-secretary memory update          # Refresh AI context for all projects
 ai-secretary analyze -p "Main Project"  # Run full analysis on active project
 # Update Project Tracker.md in Obsidian with progress
 ai-secretary questions check        # Check if new papers answer open questions
 ai-secretary profile update         # Update interest profile from this week's reading
+ai-secretary report weekly          # End-of-week retrospective with AI insights
+```
+
+### Recommended Monthly Routine
+
+```bash
+ai-secretary report monthly         # Monthly velocity metrics + strategic recommendations
+# Review auto-generated goals for next month
+# Adjust project priorities based on AI insights
 ```
 
 ---
@@ -200,17 +237,58 @@ Generates a weekly curated reading list via Claude CLI web search.
 
 **Output**: `1. Report/Reading_List/YYYY-WNN.md` in the vault
 
-#### `report daily`
+#### `report daily [--no-ai]`
 
-Generates a morning briefing report.
+Generates a morning briefing report with TickTick task integration and AI-powered insights.
 
 **Contents**:
 - Upcoming deadlines (from Project Tracker frontmatter)
 - Project priorities and current phase
 - Paper status (recent digests, pending reads)
 - Today's reading — items from the current week's reading list
+- TickTick tasks — overdue tasks, tasks due today, high-priority items
+- AI Insights (via Claude CLI) — "Today's Priority" (single focus), "Suggested Tasks" (3-5 concrete checkbox tasks for today based on deadlines, TickTick, paper status, and yesterday's reflection), "Warnings" (urgent items about approaching deadlines or stale context)
+- Reflection section (user fills manually) — feeds into tomorrow's report
 
 **Output**: `1. Report/1.Daily/YYYY-MM-DD.md` in the vault
+
+**Flags**:
+- `--no-ai` — Skip AI insights section (faster, no Claude CLI call)
+
+#### `report weekly [--no-ai]`
+
+Generates a weekly retrospective and lookahead report.
+
+**Contents**:
+- **Retrospective**: Completed tasks from TickTick, vault activity (papers completed, analyses run, digests generated)
+- **Project Status**: Per-project overview with phase, deadline, and recent activity
+- **Reading Progress**: Papers read vs. recommended, carry-over analysis
+- **TickTick Summary**: Completed vs. open tasks for the week
+- **Calendar Lookahead**: Next 7 days of scheduled events
+- **AI Insights** (via Claude CLI): "This Week's Highlights", "Areas Needing Attention", and "Next Week's Plan" (5-7 specific tasks tied to projects, informed by daily reflections from the week)
+- **Reflection** (user fills manually): feeds into next week's report
+
+**Output**: `1. Report/2.Weekly/YYYY-WNN.md` in the vault
+
+**Flags**:
+- `--no-ai` — Skip AI insights section
+
+#### `report monthly [--no-ai]`
+
+Generates a monthly research progress report with velocity metrics and strategic recommendations.
+
+**Contents**:
+- **Research Velocity**: Papers completed, analyses run, average papers per week
+- **Project Progress**: Per-project breakdown with phase, deadlines, and activity metrics
+- **TickTick Monthly Summary**: 30-day completed tasks overview
+- **Monthly Reading Digest**: Aggregated from all weekly reading lists in the month
+- **AI Insights** (via Claude CLI): Velocity assessment, progress evaluation, strategic recommendations for the next month
+- **Auto-Generated Goals**: Suggested goals for next month based on current trajectory
+
+**Output**: `1. Report/3.Monthly/YYYY-MM.md` in the vault
+
+**Flags**:
+- `--no-ai` — Skip AI insights and auto-generated goals sections
 
 ---
 
@@ -223,7 +301,7 @@ Interactive OAuth2 setup for TickTick integration.
 **Process**:
 1. Prompts for TickTick client ID and secret
 2. Opens browser for OAuth2 authorization
-3. Saves credentials to `~/.ai-secretary/ticktick_credentials.json`
+3. Saves credentials to `~/.ai-secretary/ticktick.json`
 
 **Run once** after installation. Re-run if credentials expire.
 
@@ -234,6 +312,29 @@ Displays TickTick tasks and subtask items tagged "Reading".
 **Output**: Table of tasks with title, project, subtask items, and due date.
 
 **Integration**: Reading tasks are automatically included in `report reading-list` generation.
+
+#### `ticktick sync [--reading-list] [--completions] [--from-ticktick] [--all]`
+
+Bidirectional sync between the vault reading list and TickTick tasks.
+
+**Sync directions**:
+
+| Flag | Direction | What it does |
+|------|-----------|-------------|
+| `--reading-list` | Vault → TickTick | Scans unchecked reading list items from the latest `Reading_List/YYYY-WNN.md` and creates corresponding TickTick tasks (tagged "Reading") |
+| `--completions` | Vault → TickTick | Detects papers completed in the vault (moved to `Reference/Complete/` or with `status: Complete` frontmatter) and marks the corresponding TickTick tasks as done |
+| `--from-ticktick` | TickTick → Vault | Finds completed TickTick tasks tagged "Reading" and checks off matching items in the latest vault reading list |
+| `--all` | Both directions | Runs `--reading-list`, `--completions`, and `--from-ticktick` syncs (default if no flag specified) |
+
+**Deduplication**: Will not create TickTick tasks for papers that already exist in TickTick (matched by normalized title).
+
+**Usage**:
+```bash
+ai-secretary ticktick sync                  # Run all syncs (default)
+ai-secretary ticktick sync --reading-list   # Only push new reading items to TickTick
+ai-secretary ticktick sync --completions    # Only mark completed papers in TickTick
+ai-secretary ticktick sync --from-ticktick  # Only sync TickTick completions to vault
+```
 
 ---
 
@@ -776,7 +877,9 @@ All output uses Obsidian-compatible markdown with YAML frontmatter, `[[wikilinks
 | TODO list | `5. TODO.md` | Manual | Task tracking |
 | Progression notes | `Progression/*.md` | Manual | Daily progress logs |
 | Weekly reading list | `1. Report/Reading_List/YYYY-WNN.md` | `report reading-list` | Per-section curated papers with carry-over |
-| Daily report | `1. Report/1.Daily/YYYY-MM-DD.md` | `report daily` | Deadlines, priorities, today's reading |
+| Daily report | `1. Report/1.Daily/YYYY-MM-DD.md` | `report daily` | Deadlines, priorities, TickTick tasks, AI insights |
+| Weekly report | `1. Report/2.Weekly/YYYY-WNN.md` | `report weekly` | Retrospective, project status, reading progress, AI insights |
+| Monthly report | `1. Report/3.Monthly/YYYY-MM.md` | `report monthly` | Velocity metrics, project progress, strategic recommendations |
 | Interest profile | `~/.ai-secretary/interest_profile.md` | `profile update` | Topic-organized interest levels + key papers |
 
 ### Obsidian Markdown Features
@@ -1018,6 +1121,34 @@ Project Tracker is loaded (with wikilink resolution) in:
 - `chat` — Available via `/refresh`
 - `chat --deep` — Used to guide adversarial questioning
 
+### TickTick Sync Integration
+
+TickTick is bidirectionally integrated with the vault:
+
+1. **report reading-list** (read-only)
+   - TickTick tasks tagged "Reading" are included in the reading list generation context
+   - Ensures TickTick-assigned papers appear in weekly list
+
+2. **report daily** (read-only)
+   - Loads overdue tasks, tasks due today, and high-priority items from TickTick
+   - Included in AI insights context for prioritized action planning
+
+3. **report weekly** (read-only)
+   - Loads completed tasks for the week from TickTick
+   - Compares completed vs. open tasks for weekly summary
+
+4. **report monthly** (read-only)
+   - Loads 30-day completed tasks from TickTick
+   - Used for monthly productivity metrics
+
+5. **ticktick sync** (write to TickTick)
+   - `--reading-list`: Pushes unchecked reading items to TickTick as tasks
+   - `--completions`: Detects vault completions and marks TickTick tasks as done
+
+6. **ticktick sync --from-ticktick** (write to vault)
+   - Completed TickTick Reading tasks → checks off items in latest Reading_List markdown
+   - Uses case-insensitive title matching
+
 ### Evolution Tracking
 
 Analysis reports track project evolution:
@@ -1142,6 +1273,20 @@ All paper summaries follow 3-bullet-point structure:
 ---
 
 ## Version History
+
+**v2.8** (2026-03-15):
+- Reflection System: Daily and weekly reports now include a `## Reflection` section for manual journaling. Yesterday's reflection feeds into today's AI insights. Weekly report aggregates daily reflections for next-week planning.
+- TickTick → Vault reverse sync: `ticktick sync --from-ticktick` checks off reading list items when completed in TickTick. Default `--all` now includes this direction.
+- Enhanced AI insights: Daily AI now generates "Today's Priority" + "Suggested Tasks" (3-5 checkbox items) + "Warnings". Weekly AI generates "Next Week's Plan" with 5-7 project-specific checkbox tasks.
+- TickTick OAuth scopes updated to include write permissions. Users should re-run `ticktick setup`.
+
+**v2.7** (2026-03-15):
+- Enhanced Daily Report: `report daily` now includes TickTick task integration (overdue, due today, high priority) and Claude CLI-powered AI insights (prioritized action plan, warnings, suggested schedule). New `--no-ai` flag to skip AI insights.
+- Weekly Report: new `report weekly` generates a retrospective with completed tasks, vault activity, project status, reading progress, TickTick summary, calendar lookahead, and Claude CLI AI insights. `--no-ai` flag available. Output: `1. Report/2.Weekly/YYYY-WNN.md`.
+- Monthly Report: new `report monthly` generates research velocity metrics, per-project progress, 30-day TickTick summary, monthly reading digest, Claude CLI AI insights with strategic recommendations, and auto-generated goals for next month. `--no-ai` flag available. Output: `1. Report/3.Monthly/YYYY-MM.md`.
+- TickTick Sync: new `ticktick sync` command with bidirectional sync. `--reading-list` pushes unchecked reading list items to TickTick. `--completions` marks completed vault papers as done in TickTick. `--all` (default) runs both. Title-based deduplication prevents duplicates.
+- TickTick module extended: write operations (create_task, complete_task, delete_task), new query helpers (get_all_tasks, get_tasks_due_today, get_overdue_tasks, get_completed_tasks), reading list sync (sync_reading_list_to_ticktick), task search (find_task_by_title, search_tasks_local).
+- New `reports.py` module: extracted report generation logic from cli.py into dedicated module with shared helpers for project data gathering, TickTick context, vault activity, and Claude CLI integration.
 
 **v2.6** (2026-03-15):
 - Interest Profile system: `profile update [--full]` scans reading history (Annotations + Reference/Complete) and generates/updates `~/.ai-secretary/interest_profile.md` with gradient-style incremental updates (ADD/BOOST/KEEP/DEMOTE). Symlinked to vault `Agent/interest_profile.md`.

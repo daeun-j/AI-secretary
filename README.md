@@ -6,9 +6,15 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
+- **Reflection System** — Daily and weekly reports now include a `## Reflection` section. Yesterday's reflection feeds into today's AI insights. Weekly reports aggregate all daily reflections for next-week planning.
+- **TickTick → Vault Sync** — `ticktick sync --from-ticktick` checks off reading list items when completed in TickTick. Default `--all` now includes reverse sync.
+- **Enhanced AI Task Suggestions** — Daily reports generate 3-5 concrete checkbox tasks. Weekly reports generate 5-7 next-week action items tied to specific projects.
+- **Weekly & Monthly Reports** — `report weekly` generates end-of-week retrospective with completed tasks, vault activity, project status, reading progress, TickTick summary, and AI insights. `report monthly` generates research velocity metrics, per-project progress, monthly reading digest, strategic recommendations, and auto-generated goals. Both support `--no-ai` to skip Claude CLI insights.
+- **Enhanced Daily Report** — `report daily` now includes TickTick task integration (overdue, due today, high priority) and Claude CLI-powered AI insights (prioritized action plan, warnings, suggested schedule). `--no-ai` flag to skip AI section.
+- **TickTick Bidirectional Sync** — `ticktick sync` pushes unchecked reading list items to TickTick (`--reading-list`) and marks completed vault papers as done in TickTick (`--completions`). Title-based deduplication prevents duplicates. Default `--all` runs both syncs.
+- **Reports Module** — Report generation extracted into dedicated `reports.py` with shared helpers for project data, TickTick context, vault activity, and Claude CLI integration.
 - **Interest Profile** — `profile update` scans your reading history (Annotations + Reference/Complete) and generates an evolving interest profile via Claude CLI. Incremental updates (ADD/BOOST/KEEP/DEMOTE) based on what you read, not keyword matching. Profile stored at `~/.ai-secretary/interest_profile.md` and symlinked into the vault at `Agent/interest_profile.md`.
 - **Smart Reading List** — `report reading-list` generates weekly per-project paper recommendations via Claude CLI web search. Includes TickTick reading tasks (subtask items), smart carry-over (1w keep / 2w deprioritize / 3w drop), and ArXiv ID + normalized title deduplication against 500+ vault papers. Organized by: TickTick → Projects → Interests → General/Cross-Project → Exploratory.
-- **Daily Report** — `report daily` generates a morning briefing with deadlines, project priorities, paper status, and today's reading from the weekly reading list.
 - **TickTick Integration** — `ticktick setup` configures OAuth2 and `ticktick reading` shows tasks tagged "Reading" (including subtask items). Papers auto-included in weekly reading list.
 - **Papers Reference via Claude CLI** — `papers reference` now uses Claude CLI web search by default for single-pass literature surveys. Old API pipeline available via `--backend api`.
 - **Dashboard** — `ai-secretary dashboard` shows a Rich terminal overview of all projects: phase, target conference, deadline countdown, context staleness, last search date, and action items. Summary footer shows open questions, potential ideas, and papers this week.
@@ -56,7 +62,10 @@ ai-secretary profile update --full
 # Generate weekly reading list
 ai-secretary report reading-list
 
-# Morning daily report (includes today's reading)
+# Sync reading list → TickTick tasks
+ai-secretary ticktick sync
+
+# Morning daily report (TickTick tasks + AI insights)
 ai-secretary report daily
 
 # Update AI memory
@@ -75,9 +84,9 @@ See [FUNCTIONS.md](FUNCTIONS.md) for the complete command reference and workflow
 
 ### Weekly Reading Workflow
 
-`profile update` → `report reading-list` → `report daily` → read papers → `profile update`
+`profile update` → `report reading-list` → `ticktick sync` → `report daily` → read papers → fill reflection → `ticktick sync --completions` → `profile update` → `report weekly` → fill reflection
 
-Interest profile evolves from reading history. Weekly list is generated via Claude CLI web search against your profile. Daily report surfaces today's reading from the weekly list. After reading, run `profile update` again to record new interests.
+Interest profile evolves from reading history. Weekly list is generated via Claude CLI web search against your profile. `ticktick sync` pushes reading items to TickTick for tracking. Daily report surfaces TickTick tasks, today's reading, and AI-powered prioritization. After reading, sync completions back to TickTick, update your profile, and generate a weekly retrospective.
 
 ### Idea Track
 
@@ -87,9 +96,9 @@ Raw research ideas start in `Project/idea/potential/`, get developed through adv
 
 ### Project Track
 
-`config sync` → `report reading-list` → `memory update` → `analyze` → `chat` → iterate
+`config sync` → `report reading-list` → `ticktick sync` → `memory update` → `analyze` → `chat` → `report weekly` → `report monthly` → iterate
 
-Established projects get weekly paper recommendations via the reading list (replaces `papers search`/`papers interests`), multi-step AI analysis (8-12 steps with adversarial critique and iterative evidence-backed verification in deep mode), and interactive research discussion with full project context.
+Established projects get weekly paper recommendations via the reading list (replaces `papers search`/`papers interests`), TickTick sync for task tracking, multi-step AI analysis (8-12 steps with adversarial critique and iterative evidence-backed verification in deep mode), and interactive research discussion with full project context. Weekly and monthly reports provide retrospectives and strategic recommendations.
 
 ## Vault Structure
 
@@ -105,6 +114,11 @@ Study/
     idea/
       potential/                  ← raw idea notes
       <InterestName>/             ← interest paper searches
+  1. Report/
+    1.Daily/                  ← daily morning briefings
+    2.Weekly/                 ← weekly retrospectives
+    3.Monthly/                ← monthly progress reports
+    Reading_List/             ← weekly curated reading lists
   Template/
     Idea Note.md, Project Tracker.md
   Annotations/
@@ -129,7 +143,6 @@ Study/
 - **Auto-fetch conference deadlines** — pull submission/camera-ready/notification dates from [aideadlin.es](http://aideadlines.org/?sub=ML,CV,NLP,RO,SP,DM,AP,KR,HCI,IRSM,MISC) when user sets `target_conference` in Project Tracker. Auto-populate deadline fields instead of manual entry
 - **Arxiv/Scholar alerts** — notify when new papers match tracked questions
 - **Literature gap analysis** — identify under-researched areas in your project domains
-- **Weekly research report** — auto-generated summary of papers read, analysis progress, questions answered/added, and project phase changes across all projects. Output as `Weekly_Report/YYYY-MM-DD.md` in the vault
 - **URL/video knowledge ingestion** — standalone `learn <url>` command that fetches web pages, blog posts, or YouTube lecture transcripts (via subtitle extraction), summarizes them, and files the result into the vault (Reference/ or Annotations/)
 - **Proactive research notifications** — alerts for stale AI_Context, upcoming conference deadlines, new papers matching tracked questions, and unread high-relevance papers
 - **Result caching** — cache paper relevance scores and summaries so re-runs skip already-scored papers. Reduces redundant LLM calls and speeds up incremental searches

@@ -134,6 +134,78 @@ def _fetch_events(time_min: str, time_max: str) -> list[dict]:
     return events
 
 
+def compute_available_hours(
+    events: list[dict],
+    work_start: int = 9,
+    work_end: int = 22,
+) -> tuple[float, list[tuple[str, str]]]:
+    """Compute available (free) hours within working hours from calendar events.
+
+    Working hours are work_start:00 to work_end:00 (default 9am-10pm).
+    Lunch, dinner, and other blocked time should already be in the calendar.
+
+    Args:
+        events: List of event dicts from get_todays_events().
+        work_start: Start of working hours (24h format, default 9).
+        work_end: End of working hours (24h format, default 22).
+
+    Returns:
+        Tuple of (total_free_hours, list of (start_time_str, end_time_str) free slots).
+    """
+    total_minutes = (work_end - work_start) * 60
+
+    # Collect busy intervals as (start_minute, end_minute) relative to midnight
+    busy: list[tuple[int, int]] = []
+    for e in events:
+        if e["all_day"]:
+            continue
+        if not e["start_time"] or not e["end_time"]:
+            continue
+        try:
+            sh, sm = map(int, e["start_time"].split(":"))
+            eh, em = map(int, e["end_time"].split(":"))
+            start_min = sh * 60 + sm
+            end_min = eh * 60 + em
+            # Clamp to working hours
+            start_min = max(start_min, work_start * 60)
+            end_min = min(end_min, work_end * 60)
+            if start_min < end_min:
+                busy.append((start_min, end_min))
+        except (ValueError, AttributeError):
+            continue
+
+    if not busy:
+        start_str = f"{work_start:02d}:00"
+        end_str = f"{work_end:02d}:00"
+        return total_minutes / 60, [(start_str, end_str)]
+
+    # Merge overlapping intervals
+    busy.sort()
+    merged: list[tuple[int, int]] = [busy[0]]
+    for s, e in busy[1:]:
+        if s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    # Compute free slots
+    free_slots: list[tuple[str, str]] = []
+    cursor = work_start * 60
+    for bs, be in merged:
+        if cursor < bs:
+            sh, sm = divmod(cursor, 60)
+            eh, em = divmod(bs, 60)
+            free_slots.append((f"{sh:02d}:{sm:02d}", f"{eh:02d}:{em:02d}"))
+        cursor = max(cursor, be)
+    if cursor < work_end * 60:
+        sh, sm = divmod(cursor, 60)
+        free_slots.append((f"{sh:02d}:{sm:02d}", f"{work_end:02d}:00"))
+
+    busy_minutes = sum(e - s for s, e in merged)
+    free_hours = (total_minutes - busy_minutes) / 60
+    return free_hours, free_slots
+
+
 def format_events_for_report(events: list[dict]) -> str:
     """Format calendar events as markdown for the daily report."""
     if not events:
@@ -148,12 +220,20 @@ def format_events_for_report(events: list[dict]) -> str:
         for e in timed_events:
             time_str = f"{e['start_time']}-{e['end_time']}" if e['start_time'] else ""
             location = f" @ {e['location']}" if e.get("location") else ""
-            lines.append(f"- **{time_str}** {e['summary']}{location}")
+            lines.append(f"- {time_str} {e['summary']}{location}")
 
     if all_day_events:
         lines.append("")
         for e in all_day_events:
             lines.append(f"- (all day) {e['summary']}")
+
+    # Available hours computation
+    free_hours, free_slots = compute_available_hours(events)
+    lines.append("")
+    lines.append(f"Available: {free_hours:.1f}h free today (9:00-22:00)")
+    if free_slots:
+        slot_strs = [f"{s}-{e}" for s, e in free_slots]
+        lines.append(f"Free slots: {', '.join(slot_strs)}")
 
     lines.append("")
     return "\n".join(lines)

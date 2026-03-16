@@ -1,0 +1,12 @@
+{
+  "session_id": "3df35544-810b-43a9-86de-c51fcfedd007",
+  "started_at": "2026-03-15T19:35:00.003Z",
+  "ended_at": "2026-03-16T00:50:16.421Z",
+  "reason": "prompt_input_exit",
+  "agents_spawned": 14,
+  "agents_completed": 0,
+  "modes_used": [
+    "ultrawork"
+  ],
+  "duration_ms": 18916418
+}

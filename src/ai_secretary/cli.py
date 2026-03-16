@@ -94,34 +94,6 @@ def _phase_style(phase: str) -> str:
     return styles.get(phase, "white")
 
 
-def _count_paper_statuses(ref_dir: Path) -> dict[str, int]:
-    """Count papers by status in a Reference/ folder."""
-    import yaml
-    counts = {"AI-Summarized": 0, "to read": 0, "Reading": 0, "Complete": 0, "Skipped": 0}
-    if not ref_dir.exists():
-        return counts
-    for f in ref_dir.glob("*.md"):
-        try:
-            content = f.read_text(encoding="utf-8")
-            if content.startswith("---"):
-                end = content.find("---", 3)
-                if end != -1:
-                    meta = yaml.safe_load(content[3:end]) or {}
-                    status = meta.get("status", "AI-Summarized")
-                    if status in counts:
-                        counts[status] += 1
-                    else:
-                        counts["AI-Summarized"] += 1
-        except (OSError, yaml.YAMLError):
-            continue
-    # Also check Complete/ subfolder
-    complete_dir = ref_dir / "Complete"
-    if complete_dir.exists():
-        for f in complete_dir.glob("*.md"):
-            counts["Complete"] += 1
-    return counts
-
-
 @click.group()
 @click.option("--config", "config_path", default=None, help="Config file path")
 @click.pass_context
@@ -651,346 +623,114 @@ def report(ctx):
 
 
 @report.command("daily")
+@click.option("--no-ai", is_flag=True, help="Skip Claude CLI AI insights")
 @click.pass_context
-def report_daily(ctx):
-    """Generate daily morning report."""
-    import json
-    from datetime import datetime
+def report_daily(ctx, no_ai):
+    """Generate daily morning report with AI insights."""
+    from ai_secretary.reports import generate_daily_report
 
     cfg = _get_config(ctx.obj.get("config_path"))
     reader = _get_vault_reader(cfg)
 
-    project_names = reader.discover_projects()
-    _exclude = {"idea", "99. archive"}
-    project_names = [n for n in project_names if n.lower() not in _exclude]
+    console.print("[bold cyan]Generating daily report...[/bold cyan]")
 
-    if not project_names:
-        console.print("[yellow]No projects found.[/yellow]")
-        return
-
-    now = datetime.now()
-    today_str = now.strftime("%Y-%m-%d")
-    day_long = now.strftime("%A, %B %-d, %Y")
-
-    # Phase priority order for sorting (lower = higher priority in display)
-    _PHASE_ORDER = {
-        "Writing": 0,
-        "Under Review": 1,
-        "Revising": 2,
-        "Experimenting": 3,
-        "Implementing": 4,
-        "Formulating": 5,
-        "Exploring": 6,
-        "Paused": 7,
-        "Done": 8,
-    }
-
-    # Gather data per project
-    projects_data = []
-
-    for pname in project_names:
-        try:
-            project = reader.read_project(pname)
-        except Exception:
-            projects_data.append({
-                "name": pname,
-                "error": True,
-                "phase": "Unknown",
-                "deadline_days": None,
-                "target": "",
-                "dl_type": "",
-                "paper_counts": {"AI-Summarized": 0, "to read": 0, "Reading": 0, "Complete": 0, "Skipped": 0},
-                "last_search_days": None,
-                "last_analysis_days": None,
-                "has_context": False,
-                "context_stale": False,
-                "open_questions": 0,
-            })
-            continue
-
-        phase = project.phase or "Unknown"
-
-        # Paper status counts
-        ref_dir = project.path / "Reference"
-        paper_counts = _count_paper_statuses(ref_dir)
-
-        # Recent activity from state file
-        last_search_days = None
-        last_analysis_days = None
-        state_path = project.path / ".ai_secretary_state.json"
-        if state_path.exists():
-            try:
-                state = json.loads(state_path.read_text(encoding="utf-8"))
-                if state.get("last_arxiv_search"):
-                    last_search_dt = datetime.fromisoformat(state["last_arxiv_search"])
-                    last_search_days = (now - last_search_dt).days
-                if state.get("last_analysis"):
-                    last_analysis_dt = datetime.fromisoformat(state["last_analysis"])
-                    last_analysis_days = (now - last_analysis_dt).days
-            except (OSError, json.JSONDecodeError, ValueError):
-                pass
-
-        # Context staleness (mtime of AI_Context file)
-        context_path = project.path / cfg.output.context_file
-        has_context = context_path.exists()
-        context_stale = False
-        if has_context:
-            try:
-                import os
-                context_mtime = datetime.fromtimestamp(os.path.getmtime(context_path))
-                context_stale = (now - context_mtime).days > 7
-            except OSError:
-                pass
-
-        # Open questions count
-        open_questions = 0
-        q_path = project.path / cfg.output.questions_file
-        if q_path.exists():
-            try:
-                open_questions = q_path.read_text(encoding="utf-8").count("- [ ]")
-            except OSError:
-                pass
-
-        # Deadline info
-        deadline_days = None
-        target = ""
-        dl_type = ""
-        if project.deadline and project.deadline.deadline:
-            target = project.deadline.target_conference or ""
-            dl_type = project.deadline.deadline_type or ""
-            deadline_days = project.deadline.days_remaining
-
-        projects_data.append({
-            "name": pname,
-            "error": False,
-            "phase": phase,
-            "deadline_days": deadline_days,
-            "target": target,
-            "dl_type": dl_type,
-            "paper_counts": paper_counts,
-            "last_search_days": last_search_days,
-            "last_analysis_days": last_analysis_days,
-            "has_context": has_context,
-            "context_stale": context_stale,
-            "open_questions": open_questions,
-        })
-
-    # Sort: projects with deadlines first (ascending days), then by phase activity
-    def _sort_key(d):
-        has_deadline = d["deadline_days"] is not None
-        days = d["deadline_days"] if has_deadline else 9999
-        phase_rank = _PHASE_ORDER.get(d["phase"], 5)
-        return (not has_deadline, days, phase_rank)
-
-    projects_data.sort(key=_sort_key)
-
-    # ── Build Markdown Report ──
-
-    lines = []
-    lines.append("---")
-    lines.append(f"date: {today_str}")
-    lines.append("type: daily-report")
-    lines.append("tags: [ai-generated, report, daily]")
-    lines.append("---")
-    lines.append(f"# Daily Report — {day_long}")
-    lines.append("")
-
-    # Calendar events
-    from ai_secretary.calendar import get_todays_events, format_events_for_report, is_available as cal_available
-    cal_events = []
-    if cal_available():
-        cal_events = get_todays_events()
-        cal_section = format_events_for_report(cal_events)
-        if cal_section:
-            lines.append(cal_section)
-
-    # Deadlines section
-    deadline_projects = [d for d in projects_data if d["deadline_days"] is not None and not d.get("error")]
-    if deadline_projects:
-        lines.append("## Deadlines")
-        for d in deadline_projects:
-            days = d["deadline_days"]
-            conf = d["target"]
-            dl = d["dl_type"]
-            conf_str = conf
-            if dl:
-                conf_str += f" ({dl})"
-            if days < 0:
-                days_str = f"{abs(days)} days past"
-            elif days == 0:
-                days_str = "TODAY"
-            else:
-                days_str = f"{days} days left"
-            lines.append(f"- **{conf_str}** — {days_str} — {d['name']} ({d['phase']})")
-        lines.append("")
-
-    # Project Priorities section
-    lines.append("## Project Priorities")
-    lines.append("> Sorted by deadline urgency, then by phase activity level")
-    lines.append("")
-
-    for i, d in enumerate(projects_data, 1):
-        if d.get("error"):
-            lines.append(f"### {i}. {d['name']}")
-            lines.append("- **Note**: Could not read project data")
-            lines.append("")
-            continue
-
-        lines.append(f"### {i}. {d['name']}")
-        lines.append(f"- **Phase**: {d['phase']}")
-
-        # Target/deadline line
-        if d["target"]:
-            conf_str = d["target"]
-            if d["dl_type"]:
-                conf_str += f" ({d['dl_type']}"
-                if d["deadline_days"] is not None:
-                    conf_str += f", {d['deadline_days']}d left"
-                conf_str += ")"
-            lines.append(f"- **Target**: {conf_str}")
-
-        # Papers line
-        pc = d["paper_counts"]
-        total_papers = sum(pc.values())
-        if total_papers == 0:
-            lines.append("- **Papers**: 0")
-        else:
-            parts = []
-            if pc["AI-Summarized"] > 0:
-                parts.append(f"{pc['AI-Summarized']} summarized")
-            if pc["to read"] > 0:
-                parts.append(f"{pc['to read']} to read")
-            if pc["Reading"] > 0:
-                parts.append(f"{pc['Reading']} reading")
-            if pc["Complete"] > 0:
-                parts.append(f"{pc['Complete']} complete")
-            if pc["Skipped"] > 0:
-                parts.append(f"{pc['Skipped']} skipped")
-            lines.append(f"- **Papers**: {', '.join(parts)}")
-
-        # Recent activity line
-        activity_parts = []
-        if d["last_search_days"] is not None:
-            activity_parts.append(f"Last search {d['last_search_days']}d ago")
-        if d["last_analysis_days"] is not None:
-            activity_parts.append(f"last analysis {d['last_analysis_days']}d ago")
-        if activity_parts:
-            lines.append(f"- **Recent**: {', '.join(activity_parts)}")
-
-        # Notes
-        if not d["has_context"]:
-            lines.append(f"- **Note**: No AI context yet — run `memory update`")
-        elif d["context_stale"]:
-            lines.append(f"- **Note**: AI context is stale (>7 days) — run `memory update`")
-
-        if d["open_questions"] > 0:
-            lines.append(f"- **Open Questions**: {d['open_questions']}")
-
-        lines.append("")
-
-    # Papers Overview table
-    lines.append("## Papers Overview")
-    lines.append("| Project | AI-Summarized | To Read | Reading | Complete | Skipped |")
-    lines.append("|---------|--------------|---------|---------|----------|---------|")
-    for d in projects_data:
-        if d.get("error"):
-            lines.append(f"| {d['name']} | — | — | — | — | — |")
-            continue
-        pc = d["paper_counts"]
-        short_name = d["name"][:20] + ("..." if len(d["name"]) > 20 else "")
-        lines.append(
-            f"| {short_name} | {pc['AI-Summarized']} | {pc['to read']} | "
-            f"{pc['Reading']} | {pc['Complete']} | {pc['Skipped']} |"
-        )
-    lines.append("")
-
-    # Suggested Actions
-    actions = []
-
-    # Search overdue (>7 days)
-    overdue_search = [d["name"] for d in projects_data if not d.get("error") and (
-        d["last_search_days"] is None or d["last_search_days"] > 7
-    )]
-    if overdue_search:
-        if len(overdue_search) == len([d for d in projects_data if not d.get("error")]):
-            actions.append("Run paper search — all projects overdue (>7 days since last search)")
-        else:
-            names = ", ".join(overdue_search[:3])
-            if len(overdue_search) > 3:
-                names += f" (+{len(overdue_search) - 3} more)"
-            actions.append(f"Run paper search for: {names}")
-
-    # No AI context
-    no_context = [d["name"] for d in projects_data if not d.get("error") and not d["has_context"]]
-    for pname in no_context:
-        actions.append(f"Generate AI context for {pname}")
-
-    # Stale context
-    stale_context = [d["name"] for d in projects_data if not d.get("error") and d["has_context"] and d["context_stale"]]
-    for pname in stale_context:
-        actions.append(f"Refresh AI context for {pname} (stale >7 days)")
-
-    # Papers to read
-    to_read = [(d["name"], d["paper_counts"]["to read"]) for d in projects_data if not d.get("error") and d["paper_counts"]["to read"] > 0]
-    for pname, count in to_read:
-        actions.append(f"Read {count} queued paper(s) for {pname}")
-
-    # Urgent deadlines (<14 days)
-    urgent = [d for d in projects_data if not d.get("error") and d["deadline_days"] is not None and 0 <= d["deadline_days"] < 14]
-    for d in urgent:
-        actions.append(f"Focus on {d['name']} — deadline in {d['deadline_days']} days")
-
-    if actions:
-        lines.append("## Suggested Actions")
-        for action in actions:
-            lines.append(f"- [ ] {action}")
-        lines.append("")
-
-    # Reading list items (from current week's reading list)
-    from ai_secretary.interests import get_current_reading_list
-    _, reading_items = get_current_reading_list(Path(cfg.vault_path))
-    unchecked = [item for item in reading_items if not item["checked"]]
-    if unchecked:
-        lines.append("## Today's Reading")
-        lines.append("> From this week's reading list — unchecked items:\n")
-        for item in unchecked[:5]:  # show top 5
-            category_str = f" *({item['category']})*" if item["category"] else ""
-            lines.append(f"- [ ] {item['title']}{category_str}")
-        lines.append("")
-
-    report_content = "\n".join(lines)
-
-    # Write to vault
-    report_dir = Path(cfg.vault_path) / "1. Report" / "1.Daily"
-    report_dir.mkdir(parents=True, exist_ok=True)
-    report_path = report_dir / f"{today_str}.md"
-    report_path.write_text(report_content, encoding="utf-8")
+    content, summary, report_path = generate_daily_report(cfg, reader, no_ai=no_ai)
 
     # Terminal summary
-    phase_counts: dict[str, int] = {}
-    for d in projects_data:
-        if not d.get("error"):
-            phase_counts[d["phase"]] = phase_counts.get(d["phase"], 0) + 1
-
-    phase_summary = ", ".join(f"{v} {k}" for k, v in sorted(phase_counts.items(), key=lambda x: _PHASE_ORDER.get(x[0], 5)))
-
-    deadline_summary_parts = []
-    for d in deadline_projects[:3]:
-        deadline_summary_parts.append(f"{d['target']} {d['deadline_days']}d ({d['name'][:12]})")
-    deadline_summary = ", ".join(deadline_summary_parts) if deadline_summary_parts else "None"
-
-    reading_msg = f", {len(unchecked)} papers to read" if unchecked else ""
-
+    now = datetime.now()
+    day_long = now.strftime("%A, %B %-d, %Y")
     console.print(f"\n[bold]Daily Report — {day_long}[/bold]")
-    console.print(f"  [dim]Deadlines:[/dim] {deadline_summary}")
-    console.print(f"  [dim]Projects:[/dim] {len(projects_data)} ({phase_summary})")
-    console.print(f"  [dim]Suggested:[/dim] {len(actions)} action(s){reading_msg}")
 
-    # Show calendar in terminal
-    if cal_events:
+    if summary.get("deadline_summary"):
+        console.print(f"  [dim]Deadlines:[/dim] {summary['deadline_summary']}")
+    console.print(f"  [dim]Projects:[/dim] {summary.get('project_count', 0)} ({summary.get('phase_summary', '')})")
+    console.print(f"  [dim]Suggested:[/dim] {summary.get('action_count', 0)} action(s)")
+
+    if summary.get("ticktick_available"):
+        tt = summary.get("ticktick_stats", {})
+        parts = []
+        if tt.get("overdue", 0) > 0:
+            parts.append(f"[red]{tt['overdue']} overdue[/red]")
+        if tt.get("due_today", 0) > 0:
+            parts.append(f"{tt['due_today']} due today")
+        if parts:
+            console.print(f"  [dim]TickTick:[/dim] {', '.join(parts)}")
+
+    if summary.get("has_ai_insights"):
+        console.print("  [dim]AI Insights:[/dim] [green]included[/green]")
+
+    if summary.get("cal_events"):
         from ai_secretary.calendar import format_events_for_terminal
-        console.print(f"  [bold]Schedule:[/bold]")
-        console.print(format_events_for_terminal(cal_events))
+        console.print("  [bold]Schedule:[/bold]")
+        console.print(format_events_for_terminal(summary["cal_events"]))
+
+    console.print(f"  [dim]Saved to:[/dim] {report_path}")
+    console.print()
+
+
+@report.command("weekly")
+@click.option("--no-ai", is_flag=True, help="Skip Claude CLI AI insights")
+@click.pass_context
+def report_weekly(ctx, no_ai):
+    """Generate weekly retrospective report."""
+    from ai_secretary.reports import generate_weekly_report
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+
+    console.print("[bold cyan]Generating weekly report...[/bold cyan]")
+    if not no_ai:
+        console.print("[dim]This includes AI insights (use --no-ai to skip)...[/dim]")
+
+    content, summary, report_path = generate_weekly_report(cfg, reader, no_ai=no_ai)
+
+    # Terminal summary
+    console.print(f"\n[bold]Weekly Report — Week {summary.get('week_num', '?')}[/bold]")
+
+    vault_act = summary.get("vault_activity", {})
+    console.print(f"  [dim]Papers completed:[/dim] {vault_act.get('papers_completed', 0)}")
+    console.print(f"  [dim]Analyses run:[/dim] {vault_act.get('analyses_run', 0)}")
+
+    if summary.get("ticktick_available"):
+        console.print(f"  [dim]Tasks completed:[/dim] {summary.get('tasks_completed', 0)}")
+        console.print(f"  [dim]Tasks open:[/dim] {summary.get('tasks_open', 0)}")
+
+    if summary.get("has_ai_insights"):
+        console.print("  [dim]AI Insights:[/dim] [green]included[/green]")
+
+    console.print(f"  [dim]Saved to:[/dim] {report_path}")
+    console.print()
+
+
+@report.command("monthly")
+@click.option("--no-ai", is_flag=True, help="Skip Claude CLI AI insights")
+@click.pass_context
+def report_monthly(ctx, no_ai):
+    """Generate monthly research progress report."""
+    from ai_secretary.reports import generate_monthly_report
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+
+    console.print("[bold cyan]Generating monthly report...[/bold cyan]")
+    if not no_ai:
+        console.print("[dim]This includes AI insights (use --no-ai to skip)...[/dim]")
+
+    content, summary, report_path = generate_monthly_report(cfg, reader, no_ai=no_ai)
+
+    # Terminal summary
+    console.print(f"\n[bold]Monthly Report — {summary.get('month_name', '?')}[/bold]")
+
+    velocity = summary.get("velocity", {})
+    console.print(f"  [dim]Papers completed:[/dim] {velocity.get('papers_completed', 0)}")
+    console.print(f"  [dim]Analyses run:[/dim] {velocity.get('analyses_run', 0)}")
+    console.print(f"  [dim]Avg papers/week:[/dim] {velocity.get('papers_per_week', '0.0')}")
+
+    if summary.get("ticktick_available"):
+        console.print(f"  [dim]Tasks completed:[/dim] {summary.get('tasks_completed', 0)}")
+
+    if summary.get("has_ai_insights"):
+        console.print("  [dim]AI Insights:[/dim] [green]included[/green]")
 
     console.print(f"  [dim]Saved to:[/dim] {report_path}")
     console.print()
@@ -1211,6 +951,49 @@ def ticktick_reading(ctx):
             console.print(f"  {priority_icon} {t['title']}{due}")
 
 
+@ticktick.command("sync")
+@click.option("--reading-list", "sync_reading", is_flag=True, help="Sync reading list to TickTick")
+@click.option("--completions", "sync_completions", is_flag=True, help="Sync vault completions to TickTick")
+@click.option("--from-ticktick", "sync_from_ticktick", is_flag=True, help="Sync completed TickTick tasks to vault reading list")
+@click.option("--all", "sync_all", is_flag=True, help="Run all syncs")
+@click.pass_context
+def ticktick_sync(ctx, sync_reading, sync_completions, sync_from_ticktick, sync_all):
+    """Sync between Obsidian vault and TickTick."""
+    from ai_secretary.reports import sync_reading_to_ticktick, sync_vault_completions
+    from ai_secretary.ticktick import is_configured
+
+    if not is_configured():
+        console.print("[red]TickTick not configured. Run `ai-secretary ticktick setup` first.[/red]")
+        return
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+
+    # Default to --all if no flags specified
+    if not sync_reading and not sync_completions and not sync_from_ticktick:
+        sync_all = True
+
+    if sync_all or sync_reading:
+        console.print("[cyan]Syncing reading list → TickTick...[/cyan]")
+        stats = sync_reading_to_ticktick(vault_path)
+        console.print(f"  Created: {stats['created']}, Already exists: {stats['already_exists']}, Skipped: {stats['skipped']}")
+
+    if sync_all or sync_completions:
+        reader = _get_vault_reader(cfg)
+        project_names = [n for n in reader.discover_projects() if n.lower() not in {"idea", "99. archive"}]
+        console.print("[cyan]Syncing vault completions → TickTick...[/cyan]")
+        stats = sync_vault_completions(vault_path, project_names)
+        console.print(f"  Completed in TickTick: {stats['completed_in_ticktick']}, No match: {stats['no_match']}, Already done: {stats['already_done']}")
+
+    if sync_all or sync_from_ticktick:
+        console.print("[cyan]Syncing TickTick completions → vault reading list...[/cyan]")
+        from ai_secretary.reports import sync_ticktick_to_vault
+        stats = sync_ticktick_to_vault(vault_path)
+        console.print(f"  Checked off: {stats['checked_off']}, No match: {stats['no_match']}, Already checked: {stats['already_checked']}")
+
+    console.print("[green]Sync complete.[/green]")
+
+
 @cli.group()
 def papers():
     """Paper search and discovery commands."""
@@ -1219,27 +1002,23 @@ def papers():
 
 @papers.command("search")
 @click.option("-p", "--project", "project_name", default=None, help="Specific project name")
-@click.option("--max-results", default=None, type=int, help="Max results per project")
 @click.pass_context
-def papers_search(ctx, project_name, max_results):
-    """Search ArXiv and Google Scholar for relevant papers."""
-    console.print("[yellow]Note: 'papers search' is being replaced by 'report reading-list' which provides smarter, interest-aware paper recommendations.[/yellow]\n")
-    from ai_secretary.analysis.connections import find_connections
-    from ai_secretary.analysis.summarizer import summarize_papers
-    from ai_secretary.arxiv.search import build_search_queries, search_and_filter
+def papers_search(ctx, project_name):
+    """Search for recent papers using Claude CLI web search."""
+    import tempfile
+
+    from ai_secretary.chat.backend import create_backend
+    from ai_secretary.interests import load_interest_profile, scan_all_vault_papers
     from ai_secretary.memory.context import ProjectContext
-    from ai_secretary.scholar.search import search_scholar
-    from ai_secretary.vault.writer import write_arxiv_digest
 
     cfg = _get_config(ctx.obj.get("config_path"))
-    router = _get_router(cfg)
     reader = _get_vault_reader(cfg)
 
-    if max_results:
-        cfg.arxiv.max_results_per_project = max_results
-
-    known_titles = reader.get_all_known_paper_titles()
-    annotations = reader.read_annotations()
+    # Check Claude CLI availability
+    cli_backend = create_backend("claude", cfg)
+    if not cli_backend.is_available():
+        console.print("[red]Claude CLI not found. Install it to use 'papers search'.[/red]")
+        return
 
     if project_name:
         project_names = [project_name]
@@ -1251,7 +1030,7 @@ def papers_search(ctx, project_name, max_results):
         return
 
     for pname in project_names:
-        console.print(f"\n[bold blue]Searching papers for:[/bold blue] {pname}")
+        console.print(f"\n[bold blue]Searching recent papers for:[/bold blue] {pname}")
 
         try:
             project = reader.read_project(pname)
@@ -1261,186 +1040,136 @@ def papers_search(ctx, project_name, max_results):
 
         # Get project config
         proj_cfg = cfg.projects.get(pname)
-
-        # Merge extra keywords from config into project keywords
         if proj_cfg and proj_cfg.extra_keywords:
             project.keywords = list(dict.fromkeys(project.keywords + proj_cfg.extra_keywords))
 
-        # Attach related annotations
-        for topic, anns in annotations.items():
-            for ann in anns:
-                if ann.tags and any(t.lower() in pname.lower() for t in ann.tags):
-                    project.annotations.append(ann)
-
-        categories = proj_cfg.categories if proj_cfg and proj_cfg.categories else None
         main_kw = proj_cfg.main_keywords if proj_cfg else []
         extra_kw = proj_cfg.extra_keywords if proj_cfg else []
-
-        # Collect search keywords for display
         search_keywords = main_kw + extra_kw if (main_kw or extra_kw) else project.keywords[:15]
 
-        # Load Research Goal from AI_Context for relevance scoring
+        # Load AI context
         pctx = ProjectContext(project, cfg.output.context_file)
         ai_context = pctx.get_context_for_prompt()
-        research_goal = _extract_research_goal(ai_context)
 
-        sources = cfg.arxiv.search_sources
+        # Build dedup list from vault papers
+        vault_papers = scan_all_vault_papers(Path(cfg.vault_path), [pname])
+        existing_titles = "\n".join(f"- {vp.normalized}" for vp in vault_papers[:100])
 
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            console=console,
-        ) as progress:
-            papers = []
+        # Load last 2 ArXiv Digests as context
+        digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
+        recent_digests = _load_recent_digests(project.path, digest_folder, max_files=2)
 
-            # ArXiv search
-            if "arxiv" in sources:
-                task = progress.add_task("Searching ArXiv...", total=None)
-                arxiv_papers = search_and_filter(
-                    project, cfg.arxiv, known_titles, router, categories,
-                    main_keywords=main_kw, extra_keywords=extra_kw,
-                    research_goal=research_goal,
-                )
-                papers.extend(arxiv_papers)
-                progress.update(task, description=f"ArXiv: {len(arxiv_papers)} relevant papers")
+        # Build the prompt
+        prompt = f"""\
+Search for recent papers (published in the last 3-6 months) relevant to this research project.
 
-            # Google Scholar search
-            if "scholar" in sources:
-                task_s = progress.add_task("Searching Google Scholar...", total=None)
-                from datetime import datetime, timedelta
-                year_from = (datetime.now() - timedelta(days=cfg.arxiv.search_window_days * 4)).year
-                scholar_papers = search_scholar(
-                    main_keywords=main_kw,
-                    extra_keywords=extra_kw,
-                    project_name=pname,
-                    max_results=cfg.arxiv.max_results_per_project,
-                    year_from=year_from,
-                )
-                # Deduplicate against ArXiv results and known titles
-                arxiv_titles = {p.title.lower().strip() for p in papers}
-                for sp in scholar_papers:
-                    if sp.title.lower().strip() not in known_titles and sp.title.lower().strip() not in arxiv_titles:
-                        papers.append(sp)
-                # Score scholar papers for relevance
-                from ai_secretary.arxiv.search import score_relevance
-                scholar_only = [p for p in papers if p.source == "scholar" and p.relevance_score == 0.0]
-                if scholar_only:
-                    score_relevance(scholar_only, project, router, research_goal=research_goal)
-                    # Filter low relevance
-                    papers = [p for p in papers if p.relevance_score >= 5]
-                progress.update(task_s, description=f"Scholar: {len([p for p in papers if p.source == 'scholar'])} relevant papers")
+PROJECT: {pname}
+PHASE: {project.phase or 'Unknown'}
+KEYWORDS: {', '.join(search_keywords)}
 
-            papers.sort(key=lambda p: -p.relevance_score)
+AI CONTEXT (project summary):
+{ai_context[:3000] if ai_context else '(none)'}
 
-            if not papers:
-                console.print("  [yellow]No relevant papers found.[/yellow]")
-                continue
+PAPERS ALREADY IN VAULT (do NOT include these):
+{existing_titles[:3000] if existing_titles else '(none)'}
 
-            # Skip papers that already have a Reference page
-            ref_dir = project.path / "Reference"
-            existing_refs = set()
-            if ref_dir.exists():
-                existing_refs = {f.stem for f in ref_dir.glob("*.md")}
+RECENT DIGESTS (avoid repeating these findings):
+{recent_digests[:4000] if recent_digests else '(none)'}
 
-            new_papers = [p for p in papers if p.filename_stem not in existing_refs]
-            existing_count = len(papers) - len(new_papers)
-            if existing_count:
-                progress.update(task, description=f"Skipping {existing_count} already summarized...")
+TASK:
+1. Use web search to find 10-20 recent papers (last 3-6 months) from ArXiv, conferences, and preprints
+2. Focus on cutting-edge developments directly relevant to this project
+3. For each paper provide: title, authors, year/month, ArXiv/URL link, and a 2-3 sentence summary
 
-            # Only summarize new papers
-            if new_papers:
-                progress.update(task, description=f"Summarizing {len(new_papers)} new papers...")
-                new_papers = summarize_papers(new_papers, project, router)
+OUTPUT FORMAT (Obsidian-compatible markdown):
+## Highly Relevant (directly related to project goals)
+For each paper:
+- **[[Paper Title]]** (Authors, Month Year) [link]
+  - **What**: Core contribution
+  - **How**: Key method
+  - **Relevance**: Why it matters for this project
 
-            # Combine: new (summarized) + existing (unsummarized but included in digest)
-            all_papers = new_papers + [p for p in papers if p.filename_stem in existing_refs]
+## Related Work (tangentially relevant or inspiring)
+Same format as above.
 
-            progress.update(task, description="Finding connections...")
-            relevant = [p for p in all_papers if p.relevance_score >= cfg.arxiv.relevance_threshold]
-            connections = find_connections(relevant, project, router) if relevant else []
+## Connections
+- Brief notes on how papers relate to each other and to the project
 
-        # Write Reference pages for NEW summarized papers only
-        from ai_secretary.vault.writer import write_paper_reference
-        ref_count = 0
-        for p in new_papers:
-            if p.summary:
-                write_paper_reference(
-                    project_path=project.path,
-                    paper=p,
-                    project_name=pname,
-                )
-                ref_count += 1
+DO NOT fabricate papers. Only include real papers found via web search.
+"""
 
-        # Write digest (includes all papers — new and existing)
-        output_path = write_arxiv_digest(
+        system_content = (
+            "You are a research paper search assistant. "
+            "Use web search to find real, recently published papers. "
+            "Never fabricate titles, authors, or ArXiv IDs. "
+            "Focus on the last 3-6 months of publications."
+        )
+        tmp = tempfile.NamedTemporaryFile(
+            mode="w", suffix=".md", prefix="paper-search-",
+            delete=False, encoding="utf-8",
+        )
+        tmp.write(system_content)
+        tmp.close()
+        system_path = Path(tmp.name)
+
+        console.print(f"  [bold cyan]Searching via Claude CLI (web search)...[/bold cyan]")
+        console.print(f"  [dim]Keywords: {', '.join(search_keywords[:10])}[/dim]")
+        console.print(f"  [dim]This may take a few minutes...[/dim]")
+
+        try:
+            response = cli_backend.send_message(
+                prompt=prompt,
+                system_prompt_path=system_path,
+                working_dir=Path(cfg.vault_path),
+            )
+            digest_content = response.content
+        except Exception as e:
+            console.print(f"  [red]Claude CLI error: {e}[/red]")
+            continue
+        finally:
+            system_path.unlink(missing_ok=True)
+
+        if not digest_content or digest_content.strip() == "(no response)":
+            console.print("  [yellow]No results returned.[/yellow]")
+            continue
+
+        # Write digest to ArXiv_Digest/YYYY-MM-DD.md
+        output_path = _write_digest_from_text(
             project_path=project.path,
             project_name=pname,
-            papers=new_papers,
-            connections=connections,
-            search_keywords=search_keywords,
-            folder_name=cfg.output.arxiv_digest_folder,
+            content=digest_content,
+            folder_name=digest_folder,
         )
 
-        # --- Check if new papers address open questions ---
-        questions_path = project.path / cfg.output.questions_file
-        if questions_path.exists():
-            try:
-                from ai_secretary.analysis.questions import parse_questions_file, check_questions_against_papers
-                from ai_secretary.analysis.prompts import QUESTION_CHECK_PROMPT
-                open_qs = [q for q in parse_questions_file(questions_path) if q.status == "open"]
-                if open_qs:
-                    digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
-                    fresh_digest = _load_recent_digests(project.path, digest_folder, max_files=1)
-                    if fresh_digest:
-                        matches = check_questions_against_papers(
-                            open_qs, fresh_digest, router, QUESTION_CHECK_PROMPT,
-                        )
-                        if matches:
-                            console.print(f"\n  [bold yellow]Papers may address your open questions:[/bold yellow]")
-                            for q, evidence in matches:
-                                console.print(f"    [cyan]Q:[/cyan] {q.text[:80]}")
-                                console.print(f"    [dim]{evidence}[/dim]")
-            except Exception:
-                pass  # Question checking is best-effort
+        # Print cost info if available
+        if response.cost_usd:
+            console.print(f"  [dim]Cost: ${response.cost_usd:.4f}[/dim]")
 
-        # Update memory
-        pctx.record_arxiv_search([p.arxiv_id for p in all_papers])
-
-        # Print summary
-        relevant_count = len([p for p in all_papers if p.relevance_score >= cfg.arxiv.relevance_threshold])
-        console.print(f"  [green]Found {len(all_papers)} papers ({len(new_papers)} new, {existing_count} already in Reference/)[/green]")
-        console.print(f"  [green]New reference pages created:[/green] {ref_count}")
-        console.print(f"  [green]Digest written to:[/green] {output_path}")
-        if connections:
-            console.print(f"  [green]Connections found:[/green] {len(connections)}")
-
-    _print_usage(router)
+        console.print(f"\n  [green]Digest written to:[/green] {output_path}")
 
 
 @papers.command("interests")
 @click.option("-n", "--name", "interest_name", default=None, help="Specific interest name")
-@click.option("--max-results", default=None, type=int, help="Max results per interest")
 @click.pass_context
-def papers_interests(ctx, interest_name, max_results):
-    """Search papers for personal interests / future project ideas."""
-    console.print("[yellow]Note: 'papers interests' is being replaced by 'report reading-list' which covers both project and interest papers.[/yellow]\n")
-    from ai_secretary.analysis.summarizer import summarize_papers
-    from ai_secretary.arxiv.search import score_relevance, search_and_filter
-    from ai_secretary.scholar.search import search_scholar
-    from ai_secretary.vault.writer import write_arxiv_digest, write_paper_reference
+def papers_interests(ctx, interest_name):
+    """Search papers for personal interests using Claude CLI web search."""
+    import tempfile
+
+    from ai_secretary.chat.backend import create_backend
+    from ai_secretary.interests import load_interest_profile, scan_all_vault_papers
 
     cfg = _get_config(ctx.obj.get("config_path"))
-    router = _get_router(cfg)
     reader = _get_vault_reader(cfg)
 
-    if max_results:
-        cfg.arxiv.max_results_per_project = max_results
+    # Check Claude CLI availability
+    cli_backend = create_backend("claude", cfg)
+    if not cli_backend.is_available():
+        console.print("[red]Claude CLI not found. Install it to use 'papers interests'.[/red]")
+        return
 
     if not cfg.interests:
         console.print("[yellow]No interests configured. Add them to config.yaml under 'interests:'[/yellow]")
         return
-
-    known_titles = reader.get_all_known_paper_titles()
 
     if interest_name:
         if interest_name not in cfg.interests:
@@ -1454,98 +1183,114 @@ def papers_interests(ctx, interest_name, max_results):
     vault_path = Path(cfg.vault_path)
     idea_base = vault_path / "Project" / "idea"
 
+    # Build dedup list from vault papers
+    vault_papers = scan_all_vault_papers(vault_path, [])
+    existing_titles = "\n".join(f"- {vp.normalized}" for vp in vault_papers[:100])
+
+    # Load interest profile
+    profile = load_interest_profile()
+
     for iname in interest_names:
         console.print(f"\n[bold magenta]Searching interests:[/bold magenta] {iname}")
 
         icfg = cfg.interests[iname]
-        main_kw = icfg.main_keywords
-        extra_kw = icfg.extra_keywords
-        categories = icfg.categories
-        search_keywords = main_kw + extra_kw
+        search_keywords = icfg.main_keywords + icfg.extra_keywords
 
-        # Create a lightweight Project object for scoring context
-        from ai_secretary.vault.models import Project
-        interest_project = Project(
-            name=iname,
-            path=idea_base / iname,
-            keywords=main_kw + extra_kw,
-        )
-
-        sources = cfg.arxiv.search_sources
-
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            console=console,
-        ) as progress:
-            papers = []
-
-            if "arxiv" in sources:
-                task = progress.add_task("Searching ArXiv...", total=None)
-                arxiv_papers = search_and_filter(
-                    interest_project, cfg.arxiv, known_titles, router, categories,
-                    main_keywords=main_kw, extra_keywords=extra_kw,
-                )
-                papers.extend(arxiv_papers)
-                progress.update(task, description=f"ArXiv: {len(arxiv_papers)} relevant papers")
-
-            if "scholar" in sources:
-                task_s = progress.add_task("Searching Google Scholar...", total=None)
-                from datetime import datetime, timedelta
-                year_from = (datetime.now() - timedelta(days=cfg.arxiv.search_window_days * 4)).year
-                scholar_papers = search_scholar(
-                    main_keywords=main_kw,
-                    extra_keywords=extra_kw,
-                    project_name=iname,
-                    max_results=cfg.arxiv.max_results_per_project,
-                    year_from=year_from,
-                )
-                arxiv_titles = {p.title.lower().strip() for p in papers}
-                for sp in scholar_papers:
-                    if sp.title.lower().strip() not in known_titles and sp.title.lower().strip() not in arxiv_titles:
-                        papers.append(sp)
-                scholar_only = [p for p in papers if p.source == "scholar" and p.relevance_score == 0.0]
-                if scholar_only:
-                    score_relevance(scholar_only, interest_project, router)
-                    papers = [p for p in papers if p.relevance_score >= 5]
-                progress.update(task_s, description=f"Scholar: {len([p for p in papers if p.source == 'scholar'])} relevant papers")
-
-            papers.sort(key=lambda p: -p.relevance_score)
-
-            if not papers:
-                console.print("  [yellow]No relevant papers found.[/yellow]")
-                continue
-
-            progress.update(task, description="Summarizing papers...")
-            papers = summarize_papers(papers, interest_project, router)
-
-        # Write Reference pages under Project/idea/<interest>/Reference/
+        # Load existing digests for this interest
         interest_path = idea_base / iname
-        ref_count = 0
-        for p in papers:
-            if p.summary:
-                write_paper_reference(
-                    project_path=interest_path,
-                    paper=p,
-                    project_name=iname,
-                )
-                ref_count += 1
+        recent_digests = _load_recent_digests(interest_path, "ArXiv_Digest", max_files=2)
 
-        # Write digest
-        output_path = write_arxiv_digest(
+        prompt = f"""\
+Search for noteworthy papers (last 5 years) related to this personal research interest.
+
+INTEREST: {iname}
+KEYWORDS: {', '.join(search_keywords)}
+
+INTEREST PROFILE (broader research context):
+{profile[:2000] if profile else '(none)'}
+
+PAPERS ALREADY IN VAULT (do NOT include these):
+{existing_titles[:3000] if existing_titles else '(none)'}
+
+RECENT DIGESTS (avoid repeating these):
+{recent_digests[:4000] if recent_digests else '(none)'}
+
+CITATION-AGE WEIGHTING:
+Apply a quality bar that scales with paper age:
+- Papers from 2025-2026: Include if relevant (new and promising work is fine)
+- Papers from 2024: Should show moderate impact (some citations, accepted at good venues)
+- Papers from 2023: Should be well-cited or published at top venues
+- Papers from 2021-2022: Only include if highly cited or clearly influential in the field
+The older the paper, the higher the citation/impact bar. Recent papers get more leeway.
+
+TASK:
+1. Use web search to find 10-20 papers from the last 5 years related to this interest
+2. Mix of: recent cutting-edge work + established impactful papers from the window
+3. For each paper provide: title, authors, year, ArXiv/URL, citation count if available, and a 2-3 sentence summary
+
+OUTPUT FORMAT (Obsidian-compatible markdown):
+## Key Papers (high-impact, well-cited)
+For each paper:
+- **[[Paper Title]]** (Authors, Year) [link] ~citations if known
+  - **What**: Core contribution
+  - **How**: Key method
+  - **Why notable**: Impact or novelty
+
+## Recent Developments (last 6 months, promising new work)
+Same format as above.
+
+## Connections & Trends
+- Brief notes on how papers relate, emerging directions, and open problems
+
+DO NOT fabricate papers. Only include real papers found via web search.
+"""
+
+        system_content = (
+            "You are a research paper search assistant. "
+            "Use web search to find real papers. Never fabricate titles, authors, or ArXiv IDs. "
+            "Apply citation-age weighting: older papers within the 5-year window must be more impactful to be included."
+        )
+        tmp = tempfile.NamedTemporaryFile(
+            mode="w", suffix=".md", prefix="interest-search-",
+            delete=False, encoding="utf-8",
+        )
+        tmp.write(system_content)
+        tmp.close()
+        system_path = Path(tmp.name)
+
+        console.print(f"  [bold cyan]Searching via Claude CLI (web search)...[/bold cyan]")
+        console.print(f"  [dim]Keywords: {', '.join(search_keywords[:10])}[/dim]")
+        console.print(f"  [dim]This may take a few minutes...[/dim]")
+
+        try:
+            response = cli_backend.send_message(
+                prompt=prompt,
+                system_prompt_path=system_path,
+                working_dir=vault_path,
+            )
+            digest_content = response.content
+        except Exception as e:
+            console.print(f"  [red]Claude CLI error: {e}[/red]")
+            continue
+        finally:
+            system_path.unlink(missing_ok=True)
+
+        if not digest_content or digest_content.strip() == "(no response)":
+            console.print("  [yellow]No results returned.[/yellow]")
+            continue
+
+        # Write digest to Project/idea/<interest>/ArXiv_Digest/YYYY-MM-DD.md
+        output_path = _write_digest_from_text(
             project_path=interest_path,
             project_name=iname,
-            papers=papers,
-            connections=[],
-            search_keywords=search_keywords,
+            content=digest_content,
             folder_name="ArXiv_Digest",
         )
 
-        console.print(f"  [green]Found {len(papers)} papers[/green]")
-        console.print(f"  [green]Reference pages created:[/green] {ref_count}")
-        console.print(f"  [green]Digest written to:[/green] {output_path}")
+        if response.cost_usd:
+            console.print(f"  [dim]Cost: ${response.cost_usd:.4f}[/dim]")
 
-    _print_usage(router)
+        console.print(f"\n  [green]Digest written to:[/green] {output_path}")
 
 
 def _find_relevant_annotations(
@@ -1757,31 +1502,25 @@ def reader_module_annotations(vault_path, project_name, cfg, project):
 
 @papers.command("reference")
 @click.option("-p", "--project", "project_name", required=True, help="Project name")
-@click.option("--max-results", default=100, type=int, help="Max results per query (default: 100)")
-@click.option("--years", default=5, type=int, help="Search window in years (default: 5)")
-@click.option("--vault-only", is_flag=True, help="Only use vault annotations, skip ArXiv/Scholar search")
-@click.option("--backend", type=click.Choice(["api", "claude"], case_sensitive=False), default=None, help="Search backend (default: from config)")
+@click.option("--vault-only", is_flag=True, help="Only use vault annotations, skip web search")
 @click.pass_context
-def papers_reference(ctx, project_name, max_results, years, vault_only, backend):
-    """Deep literature search: find papers from vault annotations + ArXiv/Scholar, generate organized Reference.md."""
-    from datetime import datetime, timedelta
+def papers_reference(ctx, project_name, vault_only):
+    """Foundational literature survey: find seminal, highly-cited papers via Claude CLI web search."""
+    import tempfile
 
-    from ai_secretary.analysis.prompts import REFERENCE_ORGANIZER_PROMPT
-    from ai_secretary.analysis.summarizer import summarize_papers
-    from ai_secretary.arxiv.search import (
-        build_search_queries,
-        score_relevance,
-        search_arxiv_deep,
-    )
+    from ai_secretary.chat.backend import create_backend
+    from ai_secretary.interests import load_interest_profile, scan_all_vault_papers
     from ai_secretary.memory.context import ProjectContext
-    from ai_secretary.scholar.search import search_scholar
-    from ai_secretary.vault.writer import write_paper_reference, write_reference_md
+    from ai_secretary.vault.writer import write_reference_md
 
     cfg = _get_config(ctx.obj.get("config_path"))
     reader = _get_vault_reader(cfg)
-    router = None  # lazy init — only create if needed for API mode
 
-    known_titles = reader.get_all_known_paper_titles()
+    # Check Claude CLI availability
+    cli_backend = create_backend("claude", cfg)
+    if not cli_backend.is_available():
+        console.print("[red]Claude CLI not found. Install it to use 'papers reference'.[/red]")
+        return
 
     try:
         project = reader.read_project(project_name)
@@ -1789,263 +1528,29 @@ def papers_reference(ctx, project_name, max_results, years, vault_only, backend)
         console.print(f"[red]Project not found: {project_name}[/red]")
         return
 
-    console.print(f"\n[bold blue]Deep reference search for:[/bold blue] {project_name}")
+    console.print(f"\n[bold blue]Foundational literature survey for:[/bold blue] {project_name}")
 
     # Get project config
     proj_cfg = cfg.projects.get(project_name)
     if proj_cfg and proj_cfg.extra_keywords:
         project.keywords = list(dict.fromkeys(project.keywords + proj_cfg.extra_keywords))
 
-    categories = proj_cfg.categories if proj_cfg and proj_cfg.categories else None
     main_kw = proj_cfg.main_keywords if proj_cfg else []
     extra_kw = proj_cfg.extra_keywords if proj_cfg else []
     search_keywords = main_kw + extra_kw if (main_kw or extra_kw) else project.keywords[:15]
 
-    # Load Research Goal from AI_Context for relevance scoring
-    from ai_secretary.memory.context import ProjectContext
+    # Load AI context
     pctx = ProjectContext(project, cfg.output.context_file)
     ai_context = pctx.get_context_for_prompt()
-    research_goal = _extract_research_goal(ai_context)
-    sources = cfg.arxiv.search_sources
 
-    backend_type = backend or cfg.chat.default_backend
+    # Load interest profile
+    profile = load_interest_profile()
 
-    # ---------------------------------------------------------------
-    # Claude CLI backend — single-pass literature search
-    # ---------------------------------------------------------------
-    if backend_type != "api" and not vault_only:
-        from ai_secretary.chat.backend import create_backend
-        from ai_secretary.interests import scan_all_vault_papers, load_interest_profile
+    # Build dedup list from vault papers
+    vault_papers = scan_all_vault_papers(Path(cfg.vault_path), [project_name])
+    existing_titles = "\n".join(f"- {vp.normalized}" for vp in vault_papers[:100])
 
-        cli_backend = create_backend("claude", cfg)
-        if not cli_backend.is_available():
-            console.print("[yellow]Claude CLI not found, falling back to API mode.[/yellow]")
-        else:
-            import tempfile
-
-            # Gather context
-            profile = load_interest_profile()
-            vault_papers = scan_all_vault_papers(Path(cfg.vault_path), [project_name])
-
-            # Build dedup list
-            existing_titles = "\n".join(f"- {vp.normalized}" for vp in vault_papers[:100])
-            arxiv_ids = set()
-            for vp in vault_papers:
-                if vp.link:
-                    import re as _re
-                    match = _re.search(r"arxiv\.org/abs/(\d+\.\d+)", vp.link)
-                    if match:
-                        arxiv_ids.add(match.group(1))
-
-            # Read existing Reference.md
-            existing_ref_path = project.path / cfg.output.reference_file
-            existing_content = ""
-            if existing_ref_path.exists():
-                try:
-                    raw = existing_ref_path.read_text(encoding="utf-8")
-                    if raw.startswith("---"):
-                        end = raw.find("---", 3)
-                        if end != -1:
-                            existing_content = raw[end + 3:].strip()
-                    else:
-                        existing_content = raw
-                except OSError:
-                    pass
-
-            # Scan vault annotations for this project
-            vault_annotations = _find_relevant_annotations(
-                Path(cfg.vault_path), search_keywords + list(project.keywords[:10]), project_name,
-            )
-            vault_entries = []
-            for ann in vault_annotations[:30]:
-                vault_entries.append(f"- [[{ann['wikilink']}]] ({ann.get('year', '?')})")
-
-            prompt = f"""\
-Perform a deep literature search for this research project and generate an organized Reference.md.
-
-PROJECT: {project_name}
-PHASE: {project.phase or 'Unknown'}
-KEYWORDS: {', '.join(search_keywords)}
-
-AI CONTEXT:
-{ai_context[:3000] if ai_context else '(none)'}
-
-INTEREST PROFILE (for understanding research context):
-{profile[:2000] if profile else '(none)'}
-
-EXISTING REFERENCE.MD (preserve this structure, add new papers):
-{existing_content[:5000] if existing_content else '(no existing reference file)'}
-
-PAPERS ALREADY IN VAULT (do NOT re-add — use [[wikilinks]] to reference):
-{existing_titles[:3000] if existing_titles else '(none)'}
-
-ARXIV IDs ALREADY IN VAULT (do NOT search for these):
-{', '.join(sorted(arxiv_ids)) if arxiv_ids else '(none)'}
-
-VAULT ANNOTATIONS RELEVANT TO THIS PROJECT:
-{chr(10).join(vault_entries) if vault_entries else '(none found)'}
-
-TASK:
-1. Search ArXiv and Google Scholar for papers related to this project (last {years} years, plus important older papers)
-2. Find at least 10-15 new relevant papers NOT already in the vault
-3. For each new paper found, provide: title, authors, year, ArXiv/URL, and a 2-3 sentence summary of relevance
-4. Generate an organized Reference.md that categorizes ALL papers (existing vault papers via [[wikilinks]] + new papers) into a hierarchical structure
-
-OUTPUT FORMAT for Reference.md:
-- Use hierarchical headings: # Category, ## Subcategory
-- Each paper: `- [[wikilink|Title]]` for vault papers, `- **Title** (Authors, Year) [ArXiv link]` for new papers
-- Group by methodology, topic, or contribution type
-- Include brief notes on each paper's relevance to the project
-
-DO NOT fabricate papers. Use web search to find real papers with real ArXiv IDs.
-"""
-
-            system_content = (
-                "You are a research literature survey assistant. "
-                "Use web search to find real papers. Never fabricate titles, authors, or ArXiv IDs."
-            )
-            tmp = tempfile.NamedTemporaryFile(
-                mode="w", suffix=".md", prefix="reference-search-",
-                delete=False, encoding="utf-8",
-            )
-            tmp.write(system_content)
-            tmp.close()
-            system_path = Path(tmp.name)
-
-            console.print(f"  [bold cyan]Searching via Claude CLI (web search)...[/bold cyan]")
-            console.print(f"  [dim]This may take a few minutes...[/dim]")
-
-            try:
-                response = cli_backend.send_message(
-                    prompt=prompt,
-                    system_prompt_path=system_path,
-                    working_dir=Path(cfg.vault_path),
-                )
-                organized = response.content
-            except Exception as e:
-                console.print(f"[red]Claude CLI error: {e}[/red]")
-                console.print("[yellow]Falling back to API mode...[/yellow]")
-                organized = None
-            finally:
-                system_path.unlink(missing_ok=True)
-
-            if organized:
-                ref_path = write_reference_md(
-                    project_path=project.path,
-                    organized_content=organized,
-                    project_name=project_name,
-                    reference_file=cfg.output.reference_file,
-                )
-                console.print(f"\n  [green]Reference.md updated:[/green] {ref_path}")
-                _print_usage(router) if router else None
-                return
-
-    # ---------------------------------------------------------------
-    # API mode (existing behavior) — fallback
-    # ---------------------------------------------------------------
-    if router is None:
-        router = _get_router(cfg)
-
-    # ---------------------------------------------------------------
-    # Step 1: Scan vault Annotations/ for relevant papers you've read
-    # ---------------------------------------------------------------
-    console.print("  [dim]Scanning vault Annotations/ for relevant papers...[/dim]")
-    vault_annotations = _find_relevant_annotations(
-        Path(cfg.vault_path), search_keywords + list(project.keywords[:10]), project_name,
-    )
-    console.print(f"  [green]Found {len(vault_annotations)} relevant papers in vault[/green]")
-
-    # Build vault annotation entries for the organizer
-    vault_entries = []
-    for ann in vault_annotations:
-        year_str = f"{ann['year']}" if ann['year'] else "?"
-        authors_str = ", ".join(ann["authors"][:3]) if ann["authors"] else "Unknown"
-        tags_str = ", ".join(ann["tags"][:5]) if ann["tags"] else ""
-        entry = (
-            f"- **{ann['title']}** [VAULT — already read] ({year_str})\n"
-            f"  Wikilink: [[{ann['wikilink']}]]\n"
-            f"  Topic folder: {ann['topic_path']}\n"
-            f"  Authors: {authors_str}\n"
-            f"  Tags: {tags_str}\n"
-        )
-        if ann["summary"]:
-            entry += f"  Notes: {ann['summary'][:200]}\n"
-        vault_entries.append(entry)
-
-    # ---------------------------------------------------------------
-    # Step 2: Search ArXiv + Scholar for new papers (unless --vault-only)
-    # ---------------------------------------------------------------
-    papers = []
-    ref_count = 0
-
-    if not vault_only:
-        console.print(f"  [dim]Window: {years} years | Max results per query: {max_results}[/dim]")
-
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            console=console,
-        ) as progress:
-            # ArXiv deep search
-            if "arxiv" in sources:
-                task = progress.add_task("Deep searching ArXiv...", total=None)
-                arxiv_papers = search_arxiv_deep(
-                    project, cfg.arxiv, categories,
-                    main_keywords=main_kw, extra_keywords=extra_kw,
-                    years=years, max_results=max_results,
-                )
-                papers.extend(arxiv_papers)
-                progress.update(task, description=f"ArXiv: {len(arxiv_papers)} papers found")
-
-            # Google Scholar deep search
-            if "scholar" in sources:
-                task_s = progress.add_task("Deep searching Google Scholar...", total=None)
-                year_from = datetime.now().year - years
-                scholar_papers = search_scholar(
-                    main_keywords=main_kw,
-                    extra_keywords=extra_kw,
-                    project_name=project_name,
-                    max_results=min(max_results, 30),
-                    year_from=year_from,
-                )
-                arxiv_titles = {p.title.lower().strip() for p in papers}
-                for sp in scholar_papers:
-                    if sp.title.lower().strip() not in known_titles and sp.title.lower().strip() not in arxiv_titles:
-                        papers.append(sp)
-                progress.update(task_s, description=f"Scholar: {len([p for p in papers if p.source == 'scholar'])} papers")
-
-            if papers:
-                # Score relevance
-                progress.add_task("Scoring relevance...", total=None)
-                papers = score_relevance(papers, project, router, research_goal=research_goal)
-                papers = [p for p in papers if p.relevance_score >= cfg.arxiv.relevance_threshold]
-                papers.sort(key=lambda p: -p.relevance_score)
-
-                if papers:
-                    console.print(f"  [dim]{len(papers)} new relevant papers, summarizing...[/dim]")
-                    progress.add_task("Summarizing papers...", total=None)
-                    papers = summarize_papers(papers, project, router, cfg.arxiv.relevance_threshold)
-
-        # Write individual Reference pages for NEW papers
-        for p in papers:
-            if p.summary:
-                write_paper_reference(
-                    project_path=project.path,
-                    paper=p,
-                    project_name=project_name,
-                )
-                ref_count += 1
-
-        if ref_count:
-            console.print(f"  [green]New reference pages created:[/green] {ref_count}")
-    else:
-        console.print("  [dim]--vault-only: skipping ArXiv/Scholar search[/dim]")
-
-    # ---------------------------------------------------------------
-    # Step 3: Combine vault + new papers → organized Reference.md
-    # ---------------------------------------------------------------
-
-    # Read existing Reference.md if present
+    # Read existing Reference.md
     existing_ref_path = project.path / cfg.output.reference_file
     existing_content = ""
     if existing_ref_path.exists():
@@ -2055,102 +1560,133 @@ DO NOT fabricate papers. Use web search to find real papers with real ArXiv IDs.
                 end = raw.find("---", 3)
                 if end != -1:
                     existing_content = raw[end + 3:].strip()
-                else:
-                    existing_content = raw
             else:
                 existing_content = raw
-            console.print(f"  [dim]Existing reference file found ({len(existing_content)} chars), will merge[/dim]")
         except OSError:
-            existing_content = ""
+            pass
 
-    # Build new paper entries for the organizer
-    new_paper_entries = []
-    for p in papers:
-        wikilink = p.filename_stem
-        source_tag = f"[{p.source}]" if p.source != "arxiv" else ""
-        brief = ""
-        if p.summary:
-            for line in p.summary.splitlines():
-                s = line.strip()
-                if s and not s.startswith("#") and not s.startswith("[") and not s.startswith("**"):
-                    brief = s[:200]
-                    break
-        entry = (
-            f"- **{p.title}** {source_tag} ({p.published.year}, relevance: {p.relevance_score:.0f}/10)\n"
-            f"  Wikilink: [[{wikilink}|{p.title}]]\n"
-            f"  Authors: {', '.join(p.authors[:3])}\n"
-            f"  Abstract: {p.abstract[:300]}\n"
+    # Scan vault annotations for this project
+    vault_annotations = _find_relevant_annotations(
+        Path(cfg.vault_path), search_keywords + list(project.keywords[:10]), project_name,
+    )
+    vault_entries = []
+    for ann in vault_annotations[:30]:
+        vault_entries.append(f"- [[{ann['wikilink']}]] ({ann.get('year', '?')})")
+
+    if vault_only:
+        # vault-only mode: just organize existing vault annotations into Reference.md
+        if not vault_entries:
+            console.print("  [yellow]No relevant vault annotations found.[/yellow]")
+            return
+
+        vault_list = chr(10).join(vault_entries)
+        prompt = f"""\
+Organize these vault annotations into a structured Reference.md for the project "{project_name}".
+
+KEYWORDS: {', '.join(search_keywords)}
+EXISTING REFERENCE.MD: {existing_content[:5000] if existing_content else '(none)'}
+
+VAULT ANNOTATIONS:
+{vault_list}
+
+Create hierarchical headings grouping papers by methodology, topic, or contribution type.
+Use [[wikilinks]] for all vault papers.
+"""
+    else:
+        prompt = f"""\
+Perform a comprehensive foundational literature survey for this research project. This is the initial reference collection — find the most important and influential papers in this field.
+
+PROJECT: {project_name}
+PHASE: {project.phase or 'Unknown'}
+KEYWORDS: {', '.join(search_keywords)}
+
+AI CONTEXT (project summary):
+{ai_context[:3000] if ai_context else '(none)'}
+
+INTEREST PROFILE:
+{profile[:2000] if profile else '(none)'}
+
+EXISTING REFERENCE.MD (preserve and extend):
+{existing_content[:5000] if existing_content else '(no existing reference file)'}
+
+PAPERS ALREADY IN VAULT (reference via [[wikilinks]], don't re-search):
+{existing_titles[:3000] if existing_titles else '(none)'}
+
+VAULT ANNOTATIONS RELEVANT TO THIS PROJECT:
+{chr(10).join(vault_entries) if vault_entries else '(none found)'}
+
+TASK:
+1. Search for the most foundational and impactful papers in this research area
+2. Include: seminal works that established the field, highly-cited method papers, key survey/review papers, important benchmarks and datasets papers
+3. Find at least 15-25 important papers NOT already in the vault
+4. For each paper: title, authors, year, ArXiv/URL, and 2-3 sentences on why it's foundational
+5. Organize ALL papers (existing vault + new) into a hierarchical Reference.md
+
+OUTPUT FORMAT:
+- Hierarchical headings: # Category, ## Subcategory
+- Vault papers: `- [[wikilink|Title]]` with relevance notes
+- New papers: `- **Title** (Authors, Year) [link]` with relevance notes
+- Group by: methodology, theoretical foundation, application domain
+- Include a "Survey & Review Papers" section
+- Include a "Foundational Methods" section
+- Mark new additions with `<!-- AI-added -->`
+
+DO NOT fabricate papers. Use web search to find real papers with real ArXiv IDs.
+Prioritize quality and impact over quantity. These should be papers every researcher in this field should know.
+"""
+
+    system_content = (
+        "You are a research literature survey assistant specializing in foundational paper discovery. "
+        "Use web search to find real papers. Never fabricate titles, authors, or ArXiv IDs. "
+        "Prioritize seminal, highly-cited, and influential papers."
+    )
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", suffix=".md", prefix="reference-search-",
+        delete=False, encoding="utf-8",
+    )
+    tmp.write(system_content)
+    tmp.close()
+    system_path = Path(tmp.name)
+
+    console.print(f"  [bold cyan]Searching via Claude CLI (web search)...[/bold cyan]")
+    console.print(f"  [dim]Keywords: {', '.join(search_keywords[:10])}[/dim]")
+    console.print(f"  [dim]This may take a few minutes...[/dim]")
+
+    try:
+        response = cli_backend.send_message(
+            prompt=prompt,
+            system_prompt_path=system_path,
+            working_dir=Path(cfg.vault_path),
         )
-        if brief:
-            entry += f"  AI Summary: {brief}\n"
-        new_paper_entries.append(entry)
+        organized = response.content
+    except Exception as e:
+        console.print(f"[red]Claude CLI error: {e}[/red]")
+        return
+    finally:
+        system_path.unlink(missing_ok=True)
 
-    # Combine: vault annotations first (higher priority — already read), then new papers
-    all_entries = []
-    if vault_entries:
-        all_entries.append("=== PAPERS FROM YOUR VAULT (already read — highest priority) ===\n")
-        all_entries.extend(vault_entries)
-    if new_paper_entries:
-        all_entries.append("\n=== NEW PAPERS FROM ARXIV/SCHOLAR ===\n")
-        all_entries.extend(new_paper_entries)
-
-    if not all_entries:
-        console.print("  [yellow]No papers to organize.[/yellow]")
+    if not organized or organized.strip() == "(no response)":
+        console.print("  [yellow]No results returned.[/yellow]")
         return
 
-    paper_list_text = "\n".join(all_entries)
-
-    project_context = (
-        f"Keywords: {', '.join(search_keywords)}\n"
-        f"Ideas: {'; '.join(project.ideas[:5])}\n"
-    )
-
-    console.print(f"  [dim]Organizing {len(vault_annotations)} vault + {len(papers)} new papers into reference file...[/dim]")
-
-    organize_prompt = REFERENCE_ORGANIZER_PROMPT.format(
-        project_name=project_name,
-        project_context=project_context,
-        existing_reference=existing_content or "(no existing reference file)",
-        paper_list=paper_list_text,
-    )
-
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-        transient=True,
-    ) as progress:
-        progress.add_task("Generating organized reference file...", total=None)
-        organized = router.generate(
-            prompt=organize_prompt,
-            role="thinker",
-            max_tokens=8192,
-        ).content
-
     # Write Reference.md
-    output_path = write_reference_md(
+    ref_path = write_reference_md(
         project_path=project.path,
         organized_content=organized,
         project_name=project_name,
         reference_file=cfg.output.reference_file,
     )
 
-    if output_path.name == "Reference_AI_Draft.md":
+    if ref_path.name == "Reference_AI_Draft.md":
         console.print(f"  [yellow]Existing reference file preserved[/yellow]")
-        console.print(f"  [green]AI draft written to:[/green] {output_path}")
+        console.print(f"  [green]AI draft written to:[/green] {ref_path}")
         console.print(f"  [dim]Review and merge manually into reference file[/dim]")
     else:
-        console.print(f"  [green]Reference file written to:[/green] {output_path}")
+        console.print(f"  [green]Reference file written to:[/green] {ref_path}")
 
-    # Update memory
-    if papers:
-        pctx = ProjectContext(project, cfg.output.context_file)
-        pctx.record_arxiv_search([p.arxiv_id for p in papers])
-
-    total = len(vault_annotations) + len(papers)
-    console.print(f"\n  [bold green]Done![/bold green] {total} papers ({len(vault_annotations)} vault + {len(papers)} new) organized")
-
-    _print_usage(router)
+    # Print cost info if available
+    if response.cost_usd:
+        console.print(f"  [dim]Cost: ${response.cost_usd:.4f}[/dim]")
 
 
 @cli.command()
@@ -2388,6 +1924,39 @@ def _load_recent_digests(
         parts.append(body)
 
     return "\n\n---\n\n".join(parts) if parts else "(no digests yet)"
+
+
+def _write_digest_from_text(
+    project_path: Path,
+    project_name: str,
+    content: str,
+    folder_name: str = "ArXiv_Digest",
+) -> Path:
+    """Write a free-form digest markdown to the ArXiv_Digest folder."""
+    from datetime import datetime
+    import yaml as _yaml
+
+    date = datetime.now()
+    date_str = date.strftime("%Y-%m-%d")
+    output_dir = project_path / folder_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{date_str}.md"
+
+    meta = {
+        "date": date_str,
+        "type": "ai-arxiv-digest",
+        "project": project_name,
+        "tags": ["ai-generated", "arxiv-digest"],
+    }
+
+    lines = ["---"]
+    lines.append(_yaml.dump(meta, default_flow_style=False).strip())
+    lines.append("---\n")
+    lines.append(f"# ArXiv Digest — {project_name}\n")
+    lines.append(content)
+
+    output_path.write_text("\n".join(lines), encoding="utf-8")
+    return output_path
 
 
 def _load_reference_summaries(
