@@ -934,3 +934,220 @@ EXTRA:
 <keyword2>
 ...
 """
+
+# ── Multi-Model Analysis Prompts ────────────────────────────────────
+
+MULTIMODEL_FORMULATION_PROMPT = """\
+Based on this research context, formulate a precise research problem and mathematical framework.
+
+PROJECT: {project_name}
+
+RESEARCHER'S AI CONTEXT (the researcher's actual project goals, methods, and status — stay grounded in this):
+{ai_context}
+
+CONTEXT BRIEF:
+- Project Tracker: {project_tracker}
+- Related Annotations: {annotations}
+- Recent ArXiv Digests: {recent_papers}
+- Previous Analysis Evolution: {analysis_evolution}
+
+PAPER ORGANIZATION (Reference):
+{reference_context}
+
+## Problem Formulation
+Narrow down the broad idea into a precise, well-defined research problem.
+- Specify input/output spaces formally
+- State constraints and assumptions
+- Use proper mathematical notation: $inline$ and $$block$$
+
+## Mathematical Framework
+### Objective Function
+$$
+\\mathcal{{L}} = ...
+$$
+Derive and justify each term.
+
+### Key Equations
+Provide the core equations that define the approach.
+
+### Algorithm
+```
+Algorithm: [Name]
+Input: ...
+Output: ...
+1. ...
+```
+
+{deep_extra}
+
+Be rigorous. Reference specific methods from related work where applicable.
+
+CRITICAL: Stay grounded in the researcher's ACTUAL research direction as described in the AI Context. The formulation must be rooted in the problems and methods the researcher is actively pursuing. Do NOT introduce new research problems or directions that are not described in the AI Context. Build upon what the researcher has already established.
+"""
+
+MULTIMODEL_DEEP_EXTRA = """\
+### Theoretical Analysis
+- Convergence properties (if applicable)
+- Complexity analysis (time and space)
+- Connections to established theory (e.g., variational inference, optimal transport, diffusion processes, energy-based models)
+- Information-theoretic interpretation (if applicable)
+
+### Implementation Notes
+- Key architectural choices and alternatives considered
+- Critical hyperparameters and sensitivity analysis
+- Potential numerical issues and mitigations
+
+Be extremely rigorous. This should read like a methods section of a top venue paper.
+"""
+
+MULTIMODEL_CLAUDE_SYSTEM = """\
+You are an expert research analyst for a CS PhD student working on AI/deep learning.
+You provide rigorous, honest analysis of research ideas — first as an adversarial critic, then as a synthesizer of final reports.
+
+The student researches: motion generation, diffusion models, active inference, 3D reassembly, violin performance, table tennis robotics, and related topics.
+
+Key behaviors:
+- Be direct and critical. Better to hear weaknesses now than from Reviewer 2.
+- Reference specific papers, methods, and mathematical details.
+- When assessing novelty, compare against concrete existing work.
+- Use Obsidian-compatible markdown: $inline$ math, $$block$$ math, > [!note] callouts.
+- Keep output focused and concise — no filler, no excessive hedging.
+{tough_extra}
+"""
+
+MULTIMODEL_CLAUDE_SYSTEM_TOUGH_EXTRA = """\
+
+REVIEWER MODE: You are a harsh, skeptical senior reviewer at NeurIPS/ICML/CVPR. \
+Your job is to find every possible weakness. Be brutally honest.
+Rate issues as: [Minor / Moderate / Major / Fatal].
+"""
+
+MULTIMODEL_CRITIQUE_PROMPT = """\
+Critique this research formulation. I need you to find every weakness so we can strengthen the work.
+
+PROJECT: {project_name}
+
+PROPOSED FORMULATION (by Gemini Pro):
+{formulation}
+
+PROJECT CONTEXT:
+{ai_context}
+
+RECENT PAPERS IN THIS AREA:
+{recent_papers}
+
+EXISTING WORK IN RESEARCHER'S COLLECTION:
+{existing_work}
+
+PAPER LINKS (use these EXACT link formats when referencing papers):
+{paper_links}
+
+{evidence_instruction}
+
+Provide a structured critique covering:
+
+## Critique
+
+### Logical Gaps
+- Unstated assumptions? Missing reasoning steps?
+- Severity: [Minor / Moderate / Major / Fatal]
+
+### Unsupported Claims
+- What claims lack evidence or justification?
+
+### Missing Baselines
+- Obvious comparisons absent? Prior work not acknowledged?
+
+### Unclear Novelty
+- Where is the novelty claim weakest?
+- What could a reviewer attack as incremental?
+
+### Methodological Weaknesses
+- What could break in practice? Failure modes?
+
+End with: **Top 3 issues that MUST be addressed** (prioritized).
+
+FORMATTING RULE: Copy EXACT [[link|title]] from PAPER LINKS. For papers not in the list, use plain name. NEVER invent wikilinks.
+"""
+
+MULTIMODEL_CRITIQUE_EVIDENCE_INSTRUCTION = """\
+IMPORTANT: Before critiquing, search the web for 3-5 recent papers (2023-2026) that are most relevant to this formulation. Look for:
+- Papers with similar problem formulations or methods
+- Papers that could serve as strong baselines
+- Papers that may have already solved part of this problem
+
+Include a brief "## Evidence from Literature" section with what you found before the critique.
+"""
+
+MULTIMODEL_REFINE_PROMPT = """\
+Revise the research formulation to address ALL critique points raised by Claude.
+
+PROJECT: {project_name}
+
+ORIGINAL FORMULATION:
+{formulation}
+
+CRITIQUE FROM CLAUDE (adversarial review — every point must be addressed):
+{critique}
+
+## Refined Formulation
+
+For each critique point:
+1. Acknowledge the weakness explicitly
+2. Provide a concrete fix, mitigation, or justification
+3. If a "Fatal" issue was raised, consider pivoting the approach
+
+Then rewrite the complete formulation with:
+- Strengthened and explicitly stated assumptions
+- Addressed gaps with concrete solutions
+- Clearer novelty positioning against specific prior work
+- If evidence/papers were mentioned in the critique, integrate them
+
+Maintain full mathematical rigor. Use $inline$ and $$block$$ notation.
+
+CRITICAL: Stay grounded in the researcher's ACTUAL research direction. Address the critique but don't drift into a completely different problem.
+"""
+
+MULTIMODEL_SYNTHESIS_PROMPT = """\
+Now synthesize everything into a concise final analysis report.
+
+You have the full context from your critique phase. Here is the refined formulation that addressed your feedback:
+
+PROJECT: {project_name}
+
+REFINED FORMULATION (by Gemini Pro, addressing your critique):
+{refined_formulation}
+
+OPEN RESEARCH QUESTIONS:
+{open_questions}
+
+PREVIOUS ANALYSIS EVOLUTION:
+{analysis_evolution}
+
+PAPER LINKS (use these EXACT link formats):
+{paper_links}
+
+Produce a concise, coherent report with these sections:
+
+## Novelty Assessment
+> Rate: [Low / Moderate / Moderate-High / High / Very High]
+- Compare against 3-5 most relevant existing works
+- What is genuinely novel vs incremental?
+- Trajectory: how has novelty evolved from previous analyses?
+
+## Experiment Design
+### Feasibility
+- Data, compute, implementation challenges
+### Baselines
+- 3-5 specific models/papers to compare against
+### Metrics & Expected Results
+- Primary metrics, success criteria, go/no-go milestones
+
+## Suggestions
+### Strengthen Novelty (2-3 specific actions)
+### Improve Method (2-3 specific changes)
+### Immediate Next Steps (3-5 prioritized actions for this week)
+
+Keep the total report under 1500 words. Be specific and actionable — no filler.
+Every paper reference must use EXACT [[link|title]] from PAPER LINKS or plain name.
+"""

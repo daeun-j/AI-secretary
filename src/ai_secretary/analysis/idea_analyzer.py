@@ -20,6 +20,14 @@ from ai_secretary.analysis.prompts import (
     EVIDENCE_TRIAGE_PROMPT,
     LIGHT_VERIFICATION_PROMPT,
     VERIFICATION_RUBRIC_PROMPT,
+    MULTIMODEL_FORMULATION_PROMPT,
+    MULTIMODEL_DEEP_EXTRA,
+    MULTIMODEL_CLAUDE_SYSTEM,
+    MULTIMODEL_CLAUDE_SYSTEM_TOUGH_EXTRA,
+    MULTIMODEL_CRITIQUE_PROMPT,
+    MULTIMODEL_CRITIQUE_EVIDENCE_INSTRUCTION,
+    MULTIMODEL_REFINE_PROMPT,
+    MULTIMODEL_SYNTHESIS_PROMPT,
 )
 from ai_secretary.llm.router import LLMRouter
 from ai_secretary.vault.models import Annotation, IdeaAnalysis, PaperResult, Project
@@ -1197,4 +1205,233 @@ def analyze_idea(
         evidence_dossier=evidence_dossier,
         evidence_papers=evidence_paper_titles,
         mode="tough" if tough else ("deep" if deep else "standard"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Multi-model analysis (Gemini Pro + Claude CLI)
+# ---------------------------------------------------------------------------
+
+def analyze_idea_multimodel(
+    project: Project,
+    router: LLMRouter,
+    cfg,
+    annotations: list[Annotation] | None = None,
+    deep: bool = False,
+    tough: bool = False,
+    digest_text: str = "",
+    ai_context: str = "",
+    analysis_folder: str = "AI_Analysis",
+    reference_md_content: str = "",
+    on_step: callable = None,
+    open_questions: str = "",
+    tracker_file: str = "Project Tracker.md",
+    vault_path: str | Path | None = None,
+) -> IdeaAnalysis:
+    """Analyze a project's research ideas using a 4-step multi-model dialogue.
+
+    Steps:
+        1. Gemini Pro (API) — Mathematical/scientific problem formulation
+        2. Claude CLI — Adversarial critique + evidence gathering (deep uses web search)
+        3. Gemini Pro (API) — Refined formulation addressing critique
+        4. Claude CLI (--resume) — Synthesize final report
+
+    Raises RuntimeError if Claude CLI is not available (caller should fall
+    back to the standard ``analyze_idea`` pipeline).
+
+    Args:
+        project: The research project to analyze.
+        router: LLM router for Gemini Pro generation.
+        cfg: Full Config object.
+        annotations: Related annotations from vault.
+        deep: If True, uses extended prompts + web search in critique.
+        tough: If True, uses harsh NeurIPS reviewer critique.
+        digest_text: Content from recent ArXiv Digest files.
+        ai_context: Persistent AI context string.
+        analysis_folder: Name of the analysis output folder.
+        reference_md_content: Raw content of <project>/Reference.md.
+        on_step: Optional callback(step_name, step_number, total_steps).
+        open_questions: Open research questions text.
+        tracker_file: Tracker filename.
+        vault_path: Path to the Obsidian vault root.
+    """
+    import tempfile
+
+    # --- Context assembly (reuse existing helpers) ---
+    ann_text = _build_annotations(annotations or project.annotations)
+    recent_text = digest_text or "(no recent digests — run 'papers search' first)"
+    _previous_text, evolution_summary = _read_previous_analysis(project.path, analysis_folder)
+    _vault = Path(vault_path) if vault_path else None
+    tracker_text = _read_project_tracker(project.path, tracker_file, vault_path=_vault)
+    existing_work = _build_existing_work(project)
+    reference_context = _build_reference_context(reference_md_content)
+    paper_links = _build_paper_links_reference(
+        reference_md_content, digest_text, project, annotations,
+    )
+
+    total_steps = 4
+    max_formulation_tokens = 4096 if deep else 2048
+
+    def _report(step_name: str, step_num: int):
+        if on_step:
+            on_step(step_name, step_num, total_steps)
+
+    # --- Create Claude CLI backend ---
+    from ai_secretary.chat.backend import create_backend
+
+    claude_backend = create_backend("claude", cfg)
+    if not claude_backend.is_available():
+        raise RuntimeError("Claude CLI not available — cannot run multi-model analysis")
+
+    # Write system prompt to a temp file
+    system_content = MULTIMODEL_CLAUDE_SYSTEM.format(
+        tough_extra=MULTIMODEL_CLAUDE_SYSTEM_TOUGH_EXTRA if tough else "",
+    )
+    tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False)
+    tmp.write(system_content)
+    tmp.flush()
+    tmp.close()
+    system_prompt_path = Path(tmp.name)
+
+    try:
+        # ==============================================================
+        # Step 1: Gemini Pro — Problem Formulation
+        # ==============================================================
+        _report("Gemini Pro formulating", 1)
+
+        step1_prompt = MULTIMODEL_FORMULATION_PROMPT.format(
+            project_name=project.name,
+            ai_context=ai_context or "(no persistent context yet)",
+            project_tracker=tracker_text,
+            annotations=ann_text,
+            recent_papers=recent_text,
+            analysis_evolution=evolution_summary,
+            reference_context=reference_context,
+            deep_extra=MULTIMODEL_DEEP_EXTRA if deep else "",
+        )
+        formulation = router.generate(
+            prompt=step1_prompt,
+            role="thinker",
+            max_tokens=max_formulation_tokens,
+        ).content
+
+        # ==============================================================
+        # Step 2: Claude CLI — Adversarial Critique
+        # ==============================================================
+        _report("Claude critiquing", 2)
+
+        evidence_instruction = (
+            MULTIMODEL_CRITIQUE_EVIDENCE_INSTRUCTION if deep else ""
+        )
+        critique_prompt = MULTIMODEL_CRITIQUE_PROMPT.format(
+            project_name=project.name,
+            formulation=formulation,
+            ai_context=ai_context or "(no persistent context yet)",
+            recent_papers=recent_text,
+            existing_work=existing_work,
+            paper_links=paper_links,
+            evidence_instruction=evidence_instruction,
+        )
+
+        response2 = claude_backend.send_message(
+            prompt=critique_prompt,
+            system_prompt_path=system_prompt_path,
+            working_dir=Path(cfg.vault_path),
+            timeout=600 if deep else 300,
+        )
+        critique = response2.content
+        session_id = response2.session_id
+
+        if not session_id:
+            raise RuntimeError(
+                "Claude CLI did not return a session_id — cannot resume for synthesis"
+            )
+
+        if not critique or critique == "(no response)":
+            raise RuntimeError("Claude CLI returned empty critique")
+
+        # ==============================================================
+        # Step 3: Gemini Pro — Refined Formulation
+        # ==============================================================
+        _report("Gemini Pro refining", 3)
+
+        refine_prompt = MULTIMODEL_REFINE_PROMPT.format(
+            project_name=project.name,
+            formulation=formulation,
+            critique=critique,
+        )
+        refined_formulation = router.generate(
+            prompt=refine_prompt,
+            role="thinker",
+            max_tokens=4096,
+        ).content
+
+        # ==============================================================
+        # Step 4: Claude CLI (resume) — Final Synthesis
+        # ==============================================================
+        _report("Claude synthesizing", 4)
+
+        synthesis_prompt = MULTIMODEL_SYNTHESIS_PROMPT.format(
+            project_name=project.name,
+            refined_formulation=refined_formulation,
+            open_questions=open_questions or "(no open questions tracked yet)",
+            analysis_evolution=evolution_summary,
+            paper_links=paper_links,
+        )
+
+        response4 = claude_backend.send_message(
+            prompt=synthesis_prompt,
+            system_prompt_path=system_prompt_path,
+            working_dir=Path(cfg.vault_path),
+            session_id=session_id,
+            timeout=300,
+        )
+        synthesis = response4.content
+
+    finally:
+        # Clean up temp system prompt file
+        try:
+            os.unlink(system_prompt_path)
+        except OSError:
+            pass
+
+    # ==============================================================
+    # Assemble final output
+    # ==============================================================
+    mode_label = "Multi-Model Deep" if deep else "Multi-Model"
+    critique_mode = "Tough — NeurIPS/ICML Reviewer" if tough else "Constructive"
+
+    sections = []
+    sections.append(
+        f"> [!info] Analysis Mode: {mode_label} | Critique: {critique_mode}"
+        f" | Models: Gemini Pro + Claude\n"
+    )
+    sections.append(f"## Problem Formulation (Gemini Pro)\n\n{formulation}\n")
+
+    # Critique as collapsed callout
+    critique_lines = critique.strip().splitlines()
+    critique_callout = "\n".join(f"> {line}" for line in critique_lines)
+    sections.append(
+        f"> [!warning]- Adversarial Critique (Claude) — {critique_mode}\n>\n"
+        f"{critique_callout}\n"
+    )
+
+    sections.append(f"## Refined Formulation (Gemini Pro)\n\n{refined_formulation}\n")
+    sections.append(f"---\n\n{synthesis}\n")
+
+    full = "\n".join(sections)
+
+    # Post-process: fix/remove broken wikilinks
+    valid_stems = _extract_valid_stems(paper_links)
+    full = _sanitize_wikilinks(full, valid_stems)
+
+    return IdeaAnalysis(
+        project_name=project.name,
+        date=datetime.now(),
+        problem_formulation=formulation,
+        critique_text=critique,
+        refined_formulation=refined_formulation,
+        novelty_assessment="",
+        full_content=full,
+        mode=mode_label.lower().replace(" ", "-"),
     )

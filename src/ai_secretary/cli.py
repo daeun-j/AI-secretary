@@ -1770,43 +1770,91 @@ def analyze(ctx, project_name, deep, tough):
             except Exception:
                 pass
 
-        # --- Run multi-step analysis with progress ---
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            console=console,
-        ) as progress:
-            task = progress.add_task("Step 1: Building context...", total=None)
+        # --- Try multi-model analysis (Gemini Pro + Claude CLI) ---
+        use_multimodel = True
+        try:
+            from ai_secretary.chat.backend import create_backend
+            claude_check = create_backend("claude", cfg)
+            if not claude_check.is_available():
+                use_multimodel = False
+                console.print("  [dim]Claude CLI not available, using API-only pipeline[/dim]")
+        except Exception:
+            use_multimodel = False
 
-            def on_step(name: str, num: int, total: int):
-                progress.update(task, description=f"Step {num}/{total}: {name}...")
+        analysis = None
 
-            # Deep mode gets extra params for evidence gathering
-            extra_deep_kwargs = {}
-            if deep:
-                extra_deep_kwargs = dict(
-                    arxiv_config=cfg.arxiv,
-                    known_titles=reader.get_all_known_paper_titles(),
-                    vault_name=cfg.vault_name,
-                    cfg=cfg,
+        if use_multimodel:
+            from ai_secretary.analysis.idea_analyzer import analyze_idea_multimodel
+
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task("Step 1/4: Gemini Pro formulating...", total=None)
+
+                def on_step_mm(name: str, num: int, total: int):
+                    progress.update(task, description=f"Step {num}/{total}: {name}...")
+
+                try:
+                    analysis = analyze_idea_multimodel(
+                        project=project,
+                        router=router,
+                        cfg=cfg,
+                        annotations=related_anns,
+                        deep=deep,
+                        tough=tough,
+                        digest_text=digest_text,
+                        ai_context=ai_context,
+                        analysis_folder=cfg.output.analysis_folder,
+                        reference_md_content=ref_md_content,
+                        on_step=on_step_mm,
+                        open_questions=open_questions_text,
+                        tracker_file=cfg.output.tracker_file,
+                        vault_path=cfg.vault_path,
+                    )
+                except Exception as e:
+                    use_multimodel = False
+                    console.print(f"  [dim]Multi-model failed ({type(e).__name__}), falling back to API-only pipeline[/dim]")
+
+        if not use_multimodel:
+            # --- Fallback: original multi-step analysis with progress ---
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task("Step 1: Building context...", total=None)
+
+                def on_step(name: str, num: int, total: int):
+                    progress.update(task, description=f"Step {num}/{total}: {name}...")
+
+                # Deep mode gets extra params for evidence gathering
+                extra_deep_kwargs = {}
+                if deep:
+                    extra_deep_kwargs = dict(
+                        arxiv_config=cfg.arxiv,
+                        known_titles=reader.get_all_known_paper_titles(),
+                        vault_name=cfg.vault_name,
+                        cfg=cfg,
+                    )
+
+                analysis = analyze_idea(
+                    project=project,
+                    router=router,
+                    annotations=related_anns,
+                    deep=deep,
+                    tough=tough,
+                    digest_text=digest_text,
+                    ai_context=ai_context,
+                    analysis_folder=cfg.output.analysis_folder,
+                    reference_md_content=ref_md_content,
+                    on_step=on_step,
+                    open_questions=open_questions_text,
+                    tracker_file=cfg.output.tracker_file,
+                    vault_path=cfg.vault_path,
+                    **extra_deep_kwargs,
                 )
-
-            analysis = analyze_idea(
-                project=project,
-                router=router,
-                annotations=related_anns,
-                deep=deep,
-                tough=tough,
-                digest_text=digest_text,
-                ai_context=ai_context,
-                analysis_folder=cfg.output.analysis_folder,
-                reference_md_content=ref_md_content,
-                on_step=on_step,
-                open_questions=open_questions_text,
-                tracker_file=cfg.output.tracker_file,
-                vault_path=cfg.vault_path,
-                **extra_deep_kwargs,
-            )
 
         output_path = write_idea_analysis(
             project_path=project.path,
@@ -1820,7 +1868,8 @@ def analyze(ctx, project_name, deep, tough):
         evidence_info = ""
         if deep and analysis.evidence_papers:
             evidence_info = f", {len(analysis.evidence_papers)} evidence papers"
-        console.print(f"  [dim]Context: {n_anns} annotations, digests, "
+        pipeline_label = "multi-model" if use_multimodel else "API-only"
+        console.print(f"  [dim]Pipeline: {pipeline_label} | Context: {n_anns} annotations, digests, "
                        f"{'with' if ai_context else 'no'} AI context + tracker{evidence_info}[/dim]")
         console.print(f"  [green]Analysis written to:[/green] {output_path}")
 
