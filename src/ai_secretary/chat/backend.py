@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 
 
@@ -191,6 +195,7 @@ class ClaudeCLIBackend(ChatBackend):
         working_dir: Path,
         session_id: str | None = None,
         timeout: int = 900,
+        max_retries: int = 3,
     ) -> CLIResponse:
         cmd = [
             "claude", "-p", prompt,
@@ -203,11 +208,31 @@ class ClaudeCLIBackend(ChatBackend):
         if session_id:
             cmd += ["--resume", session_id]
 
-        result = subprocess.run(
-            cmd, capture_output=True, text=True,
-            cwd=working_dir, timeout=timeout,
-        )
-        return self._parse_response(result)
+        for attempt in range(max_retries):
+            result = subprocess.run(
+                cmd, capture_output=True, text=True,
+                cwd=working_dir, timeout=timeout,
+            )
+            response = self._parse_response(result)
+
+            # Retry on transient API errors (500, 529 overloaded)
+            if response.content and (
+                "API Error: 5" in response.content
+                or '"overloaded_error"' in response.content
+                or '"api_error"' in response.content
+            ):
+                if attempt < max_retries - 1:
+                    wait = 2 ** (attempt + 1)  # 2s, 4s
+                    logger.warning(
+                        "Claude CLI returned API error (attempt %d/%d), "
+                        "retrying in %ds...",
+                        attempt + 1, max_retries, wait,
+                    )
+                    time.sleep(wait)
+                    continue
+            return response
+
+        return response  # return last attempt's response
 
     @staticmethod
     def _parse_response(result: subprocess.CompletedProcess) -> CLIResponse:

@@ -979,7 +979,7 @@ Output: ...
 ```
 
 {deep_extra}
-
+{focus_instruction}
 Be rigorous. Reference specific methods from related work where applicable.
 
 CRITICAL: Stay grounded in the researcher's ACTUAL research direction as described in the AI Context. The formulation must be rooted in the problems and methods the researcher is actively pursuing. Do NOT introduce new research problems or directions that are not described in the AI Context. Build upon what the researcher has already established.
@@ -1043,7 +1043,7 @@ PAPER LINKS (use these EXACT link formats when referencing papers):
 {paper_links}
 
 {evidence_instruction}
-
+{focus_instruction}
 Provide a structured critique covering:
 
 ## Critique
@@ -1151,3 +1151,745 @@ Produce a concise, coherent report with these sections:
 Keep the total report under 1500 words. Be specific and actionable — no filler.
 Every paper reference must use EXACT [[link|title]] from PAPER LINKS or plain name.
 """
+
+
+# =====================================================================
+# Feedback Mode System
+# =====================================================================
+
+FEEDBACK_MODES = {
+    "explore": "Explore and compare research directions",
+    "formulate": "Help formalize a research direction",
+    "stress_test": "Adversarial stress-test of formulation",
+    "pre_submit": "Simulate reviewer feedback before submission",
+    "post_review": "Respond to actual reviewer comments",
+}
+
+FOCUS_AREA_INSTRUCTION = """\
+
+RESEARCHER'S SPECIFIC FOCUS:
+The researcher specifically wants feedback on: {focus_area}
+Prioritize this area while still covering the full scope.
+"""
+
+USER_GUIDANCE_SECTION = """\
+
+RESEARCHER'S GUIDANCE ON THE FEEDBACK:
+{user_guidance}
+
+Address the points the researcher highlighted. For points they said to ignore, \
+skip them unless they are genuinely critical.
+"""
+
+# --- Claude system prompt extras per mode ---
+
+MODE_SYSTEM_EXTRAS = {
+    "explore": (
+        "\nYou are helping the researcher explore and evaluate research "
+        "directions. Be balanced and constructive — compare trade-offs honestly.\n"
+    ),
+    "formulate": (
+        "\nYou are helping the researcher formalize their approach. Be "
+        "constructive — help them build, don't tear down.\n"
+    ),
+    "stress_test": "",
+    "pre_submit": (
+        "\nYou are simulating conference reviewers. Be realistic and "
+        "calibrated to actual venue standards.\n"
+    ),
+    "post_review": (
+        "\nYou are helping the researcher respond to actual peer reviews. "
+        "Be strategic — help them craft effective rebuttals.\n"
+    ),
+}
+
+# --- Progress / output labels per mode ---
+
+STEP_LABELS = {
+    "explore": (
+        "Gemini exploring directions",
+        "Claude evaluating directions",
+        "Gemini developing top direction(s)",
+        "Claude recommending",
+    ),
+    "formulate": (
+        "Gemini Pro formulating",
+        "Claude reviewing constructively",
+        "Gemini Pro refining",
+        "Claude synthesizing",
+    ),
+    "stress_test": (
+        "Gemini Pro formulating",
+        "Claude critiquing",
+        "Gemini Pro refining",
+        "Claude synthesizing",
+    ),
+    "pre_submit": (
+        "Gemini Pro formulating",
+        "Claude simulating reviewers",
+        "Gemini Pro drafting responses",
+        "Claude assessing readiness",
+    ),
+    "post_review": (
+        "Gemini analyzing reviews",
+        "Claude classifying review points",
+        "Gemini drafting rebuttal",
+        "Claude finalizing rebuttal",
+    ),
+}
+
+OUTPUT_SECTION_LABELS = {
+    "explore": (
+        "Research Directions",
+        "Direction Evaluation",
+        "Developed Directions",
+    ),
+    "formulate": (
+        "Problem Formulation",
+        "Constructive Review",
+        "Refined Formulation",
+    ),
+    "stress_test": (
+        "Problem Formulation",
+        "Adversarial Critique",
+        "Refined Formulation",
+    ),
+    "pre_submit": (
+        "Problem Formulation",
+        "Reviewer Panel",
+        "Author Responses",
+    ),
+    "post_review": (
+        "Review Analysis",
+        "Point Classification",
+        "Rebuttal Draft",
+    ),
+}
+
+
+# =====================================================================
+# EXPLORE MODE prompts
+# =====================================================================
+
+EXPLORE_STEP1_PROMPT = """\
+Based on this research context, identify and compare 3-4 promising research directions.
+
+PROJECT: {project_name}
+
+RESEARCHER'S AI CONTEXT:
+{ai_context}
+
+CONTEXT:
+- Project Tracker: {project_tracker}
+- Related Annotations: {annotations}
+- Recent ArXiv Papers: {recent_papers}
+- Previous Analysis Evolution: {analysis_evolution}
+- Paper Organization: {reference_context}
+
+{deep_extra}
+{focus_instruction}
+
+For each direction:
+
+## Direction [N]: [Name]
+
+### Core Idea
+What is the research question? (2-3 sentences)
+
+### Technical Approach
+How would you solve it? Key methods, models, algorithms. (3-5 sentences, use $inline$ math where helpful)
+
+### Expected Contribution
+What's new? Why would a venue accept this? (2-3 sentences)
+
+### Key Risks
+What could go wrong? What's the hardest part? (2-3 bullets)
+
+### Effort Estimate
+[Small: 1-2 months | Medium: 3-4 months | Large: 5+ months]
+
+After all directions:
+
+## Quick Comparison
+| Direction | Novelty | Feasibility | Impact | Risk |
+|-----------|---------|-------------|--------|------|
+
+CRITICAL: Ground all directions in the researcher's ACTUAL project context from the AI Context. \
+Build on what they've established — don't invent unrelated directions.
+"""
+
+EXPLORE_STEP2_PROMPT = """\
+Evaluate these research directions for a CS PhD student.
+
+PROJECT: {project_name}
+
+PROPOSED DIRECTIONS:
+{formulation}
+
+PROJECT CONTEXT:
+{ai_context}
+
+RECENT PAPERS:
+{recent_papers}
+
+EXISTING WORK IN RESEARCHER'S COLLECTION:
+{existing_work}
+
+PAPER LINKS:
+{paper_links}
+
+{evidence_instruction}
+{focus_instruction}
+
+For each direction, evaluate:
+
+## Direction [N]: [Name]
+
+### Novelty Check
+- Who else is doing this? Cite specific papers.
+- What's genuinely new vs. incremental?
+- Rating: [Low / Moderate / High / Very High]
+
+### Feasibility Check
+- Can a PhD student do this in the estimated timeframe?
+- Data availability? Compute requirements?
+- Implementation complexity?
+- Rating: [Low / Moderate / High]
+
+### Project Fit
+- Does this align with the researcher's skills and existing work?
+- Does it build on current progress or require starting fresh?
+- Conference fit: which venue(s) would accept this?
+
+End with:
+
+## Ranking
+1. [Best direction] — why
+2. ...
+
+## Red Flags
+Any directions that should be dropped entirely? Why?
+
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS for references.
+"""
+
+EXPLORE_STEP3_PROMPT = """\
+Based on the evaluation, develop the most promising direction(s) in detail.
+
+PROJECT: {project_name}
+
+DIRECTIONS EXPLORED:
+{formulation}
+
+EVALUATION:
+{critique}
+{user_guidance_section}
+
+For the top-ranked direction(s), provide:
+
+## Detailed Development
+
+### Problem Formulation
+- Precise input/output specification
+- Key assumptions and constraints
+- Use $inline$ and $$block$$ math where appropriate
+
+### Method Outline
+- Architecture or algorithm sketch
+- Key design choices and alternatives
+- What makes this approach different from existing work
+
+### First Experiment
+- The simplest experiment that tests the core hypothesis
+- Expected outcome if the idea works
+- Expected outcome if it doesn't (and what that tells you)
+
+### Critical Path
+- What must be figured out first?
+- What can be parallelized?
+- Biggest unknown to resolve
+
+CRITICAL: Stay grounded in the researcher's context. Develop what they can actually build on.
+"""
+
+EXPLORE_STEP4_PROMPT = """\
+Synthesize everything into a clear recommendation.
+
+PROJECT: {project_name}
+
+DEVELOPED DIRECTIONS:
+{refined_formulation}
+
+OPEN RESEARCH QUESTIONS:
+{open_questions}
+
+PREVIOUS ANALYSIS EVOLUTION:
+{analysis_evolution}
+
+PAPER LINKS:
+{paper_links}
+
+## Recommendation
+Which direction(s) to pursue and why. (3-5 sentences)
+
+## This Week's Experiments
+3-5 concrete actions the researcher should take THIS WEEK to validate the chosen direction. \
+Be specific: "Run X on dataset Y and compare against Z."
+
+## Decision Points
+What results would confirm this is the right direction? What results would signal a pivot?
+
+## Parking Lot
+Ideas from other directions worth revisiting later.
+
+Keep under 800 words. Be specific and actionable.
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS.
+"""
+
+
+# =====================================================================
+# FORMULATE MODE prompts (step 1 and 4 reuse existing)
+# =====================================================================
+
+FORMULATE_STEP2_PROMPT = """\
+Review this research formulation constructively. Help the researcher complete and strengthen it.
+
+PROJECT: {project_name}
+
+PROPOSED FORMULATION:
+{formulation}
+
+PROJECT CONTEXT:
+{ai_context}
+
+RECENT PAPERS:
+{recent_papers}
+
+EXISTING WORK IN RESEARCHER'S COLLECTION:
+{existing_work}
+
+PAPER LINKS:
+{paper_links}
+
+{evidence_instruction}
+{focus_instruction}
+
+## What's Working
+Which aspects of the formulation are strong? (2-3 points)
+
+## What's Unclear
+- Ambiguous definitions or assumptions?
+- Steps that need more detail?
+
+## What's Missing
+- Key related work not considered?
+- Assumptions that need explicit statement?
+- Edge cases or failure modes not addressed?
+
+## Suggestions
+For each gap or unclear point, suggest a specific way to address it. \
+Don't just point out problems — offer solutions.
+
+## Priority List
+Top 3 things to work on next, ordered by importance.
+
+Tone: You're a supportive senior colleague, not Reviewer 2. Help them build.
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS.
+"""
+
+
+# =====================================================================
+# PRE-SUBMIT MODE prompts (step 1 reuses existing)
+# =====================================================================
+
+PRESUBMIT_STEP2_PROMPT = """\
+Simulate a review panel for this research. You are three reviewers at a top AI venue.
+
+PROJECT: {project_name}
+
+RESEARCH FORMULATION:
+{formulation}
+
+PROJECT CONTEXT:
+{ai_context}
+
+RECENT PAPERS:
+{recent_papers}
+
+EXISTING WORK:
+{existing_work}
+
+PAPER LINKS:
+{paper_links}
+
+{evidence_instruction}
+{focus_instruction}
+
+Write three independent reviews:
+
+## Reviewer 1 (Methodology Expert)
+**Overall Score: [1-10]**
+**Summary:** (2-3 sentences)
+**Strengths:**
+- ...
+**Weaknesses:**
+- [Minor/Major/Critical] ...
+**Questions for Authors:**
+- ...
+
+## Reviewer 2 (Novelty & Positioning Expert)
+**Overall Score: [1-10]**
+**Summary:** (2-3 sentences)
+**Strengths:**
+- ...
+**Weaknesses:**
+- [Minor/Major/Critical] ...
+**Questions for Authors:**
+- ...
+
+## Reviewer 3 (Experiments & Reproducibility Expert)
+**Overall Score: [1-10]**
+**Summary:** (2-3 sentences)
+**Strengths:**
+- ...
+**Weaknesses:**
+- [Minor/Major/Critical] ...
+**Questions for Authors:**
+- ...
+
+## Meta-Review
+- **Consensus strengths:** ...
+- **Consensus weaknesses:** ...
+- **Likely outcome:** [Accept / Weak Accept / Borderline / Weak Reject / Reject]
+- **What would flip the decision:** ...
+
+Be realistic. Base scores on actual venue standards.
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS.
+"""
+
+PRESUBMIT_STEP3_PROMPT = """\
+Draft author responses to the reviewer feedback.
+
+PROJECT: {project_name}
+
+ORIGINAL FORMULATION:
+{formulation}
+
+REVIEWER FEEDBACK:
+{critique}
+{user_guidance_section}
+
+For each reviewer's main concerns, draft a response:
+
+## Response to Reviewer 1
+For each weakness/question:
+> **R1.W1**: [quote the weakness]
+
+**Response:** [concrete response — fix description, clarification, or respectful disagreement with evidence]
+
+## Response to Reviewer 2
+(same format)
+
+## Response to Reviewer 3
+(same format)
+
+## Required Changes
+Based on the reviews, list concrete changes needed:
+1. [Change] — addresses R_.W_
+2. ...
+
+Keep responses concise and professional. No defensive language.
+"""
+
+PRESUBMIT_STEP4_PROMPT = """\
+Synthesize the review simulation into a submission readiness assessment.
+
+PROJECT: {project_name}
+
+AUTHOR RESPONSES:
+{refined_formulation}
+
+OPEN QUESTIONS:
+{open_questions}
+
+PREVIOUS ANALYSIS:
+{analysis_evolution}
+
+PAPER LINKS:
+{paper_links}
+
+## Submission Readiness
+
+### Score Prediction
+| Reviewer | Predicted Score | Confidence |
+|----------|----------------|------------|
+| R1 (Methods) | X/10 | High/Med/Low |
+| R2 (Novelty) | X/10 | High/Med/Low |
+| R3 (Experiments) | X/10 | High/Med/Low |
+
+### Top 5 Weaknesses to Fix Before Submission
+1. [Most critical] — estimated effort
+2. ...
+
+### Strengths to Emphasize
+Key selling points to highlight in the paper.
+
+### Pre-Submission Checklist
+- [ ] [specific action item]
+- [ ] ...
+
+### Verdict
+**Submit now / Fix and submit / Major revision needed / Reconsider venue**
+
+Reasoning: (2-3 sentences)
+
+Keep under 1000 words.
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS.
+"""
+
+
+# =====================================================================
+# POST-REVIEW MODE prompts
+# =====================================================================
+
+POST_REVIEW_STEP1_PROMPT = """\
+Analyze the research in light of actual reviewer feedback.
+
+PROJECT: {project_name}
+
+RESEARCHER'S AI CONTEXT:
+{ai_context}
+
+CONTEXT:
+- Project Tracker: {project_tracker}
+- Related Annotations: {annotations}
+- Recent ArXiv Papers: {recent_papers}
+- Previous Analysis: {analysis_evolution}
+- Paper Organization: {reference_context}
+
+{focus_instruction}
+
+ACTUAL REVIEWER COMMENTS:
+{reviewer_comments}
+
+## Review Summary
+- Number of reviewers, overall sentiment
+- Common themes across reviews
+- Score summary (if scores provided)
+
+## Key Critique Themes
+Group reviewer comments into themes:
+1. **[Theme]**: Which reviewers raise this? How severe?
+2. ...
+
+## Alignment with Project State
+- Which critiques align with known limitations?
+- Any surprises — critiques about things thought to be solid?
+
+## Initial Assessment
+How significant are these reviews? \
+[Minor revisions likely sufficient / Major revisions needed / Fundamental concerns]
+"""
+
+POST_REVIEW_STEP2_PROMPT = """\
+Classify each reviewer point and suggest response strategies.
+
+PROJECT: {project_name}
+
+REVIEW ANALYSIS:
+{formulation}
+
+PROJECT CONTEXT:
+{ai_context}
+
+RECENT PAPERS:
+{recent_papers}
+
+EXISTING WORK:
+{existing_work}
+
+PAPER LINKS:
+{paper_links}
+
+{evidence_instruction}
+{focus_instruction}
+
+ACTUAL REVIEWER COMMENTS:
+{reviewer_comments}
+
+For each substantive reviewer point:
+
+## Reviewer [N], Point [M]
+> [Quote or paraphrase the point]
+
+**Classification:** [Valid Critique | Misunderstanding | Out of Scope | Editorial | Already Addressed]
+**Severity:** [Minor | Moderate | Major | Critical]
+**Response Strategy:**
+- Valid Critique → What experiment or revision addresses it?
+- Misunderstanding → What clarification is needed?
+- Already Addressed → Where in the paper? Why was it missed?
+**Effort:** [Quick fix | Moderate revision | New experiment needed]
+
+---
+
+After all points:
+
+## Response Priority Matrix
+| Priority | Points | Strategy | Effort |
+|----------|--------|----------|--------|
+| Must address | ... | ... | ... |
+| Should address | ... | ... | ... |
+| Nice to address | ... | ... | ... |
+| Can push back | ... | ... | ... |
+
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS.
+"""
+
+POST_REVIEW_STEP3_PROMPT = """\
+Draft point-by-point rebuttal responses.
+
+PROJECT: {project_name}
+
+REVIEW CLASSIFICATION:
+{formulation}
+
+RESPONSE STRATEGIES:
+{critique}
+{user_guidance_section}
+
+Draft the actual rebuttal text for each reviewer:
+
+## Response to Reviewer [N]
+
+We thank Reviewer [N] for their constructive feedback.
+
+> **Point [M]**: [quote]
+
+[Response — factual, concise, specific. Reference sections/figures. \
+For new experiments, describe exactly what you'll run.]
+
+---
+
+Guidelines:
+- Acknowledge valid critiques and describe the fix
+- For misunderstandings: clarify without being defensive
+- Reference specific sections, equations, tables by number
+- If new experiments are promised, be specific about what you'll run
+
+Keep responses professional and concise.
+"""
+
+POST_REVIEW_STEP4_PROMPT = """\
+Compile the final rebuttal package and revision plan.
+
+PROJECT: {project_name}
+
+DRAFT REBUTTAL:
+{refined_formulation}
+
+OPEN QUESTIONS:
+{open_questions}
+
+PREVIOUS ANALYSIS:
+{analysis_evolution}
+
+PAPER LINKS:
+{paper_links}
+
+## Rebuttal Summary
+
+### Key Arguments
+The 3-5 most important points across all reviewer responses.
+
+### Revision Plan
+
+#### Must-Do Changes (before resubmission)
+| # | Change | Addresses | Effort | Section |
+|---|--------|-----------|--------|---------|
+| 1 | ... | R1.3, R2.1 | ... | Sec X.Y |
+
+#### Should-Do Changes (strengthen the paper)
+| # | Change | Addresses | Effort | Section |
+|---|--------|-----------|--------|---------|
+
+#### New Experiments Needed
+1. [Experiment] — addresses [points] — estimated [time]
+2. ...
+
+### Timeline
+Suggested order of revisions with estimated total time.
+
+### Risk Assessment
+- What if a promised experiment doesn't show improvement?
+- Backup plans for risky changes
+
+Keep under 1200 words. Be actionable.
+FORMATTING: Use EXACT [[link|title]] from PAPER LINKS.
+"""
+
+
+# =====================================================================
+# Generic refine prompt with user guidance support
+# =====================================================================
+
+REFINE_WITH_GUIDANCE_PROMPT = """\
+Revise the research formulation based on the feedback.
+
+PROJECT: {project_name}
+
+ORIGINAL FORMULATION:
+{formulation}
+
+FEEDBACK:
+{critique}
+{user_guidance_section}
+
+For each feedback point being addressed:
+1. Acknowledge the point explicitly
+2. Provide a concrete fix, mitigation, or justification
+3. If a critical issue was raised, consider pivoting the approach
+
+Rewrite the complete formulation with all improvements incorporated.
+Use $inline$ and $$block$$ math notation. Maintain full mathematical rigor.
+
+CRITICAL: Stay grounded in the researcher's ACTUAL research direction. \
+Address feedback but don't drift into a different problem.
+"""
+
+
+# =====================================================================
+# Mode → prompt template mapping
+# =====================================================================
+
+MODE_PROMPTS = {
+    "explore": (
+        EXPLORE_STEP1_PROMPT,
+        EXPLORE_STEP2_PROMPT,
+        EXPLORE_STEP3_PROMPT,
+        EXPLORE_STEP4_PROMPT,
+    ),
+    "formulate": (
+        MULTIMODEL_FORMULATION_PROMPT,
+        FORMULATE_STEP2_PROMPT,
+        REFINE_WITH_GUIDANCE_PROMPT,
+        MULTIMODEL_SYNTHESIS_PROMPT,
+    ),
+    "stress_test": (
+        MULTIMODEL_FORMULATION_PROMPT,
+        MULTIMODEL_CRITIQUE_PROMPT,
+        REFINE_WITH_GUIDANCE_PROMPT,
+        MULTIMODEL_SYNTHESIS_PROMPT,
+    ),
+    "pre_submit": (
+        MULTIMODEL_FORMULATION_PROMPT,
+        PRESUBMIT_STEP2_PROMPT,
+        PRESUBMIT_STEP3_PROMPT,
+        PRESUBMIT_STEP4_PROMPT,
+    ),
+    "post_review": (
+        POST_REVIEW_STEP1_PROMPT,
+        POST_REVIEW_STEP2_PROMPT,
+        POST_REVIEW_STEP3_PROMPT,
+        POST_REVIEW_STEP4_PROMPT,
+    ),
+}

@@ -28,6 +28,14 @@ from ai_secretary.analysis.prompts import (
     MULTIMODEL_CRITIQUE_EVIDENCE_INSTRUCTION,
     MULTIMODEL_REFINE_PROMPT,
     MULTIMODEL_SYNTHESIS_PROMPT,
+    # Feedback mode system
+    FEEDBACK_MODES,
+    FOCUS_AREA_INSTRUCTION,
+    USER_GUIDANCE_SECTION,
+    MODE_SYSTEM_EXTRAS,
+    MODE_PROMPTS,
+    STEP_LABELS,
+    OUTPUT_SECTION_LABELS,
 )
 from ai_secretary.llm.router import LLMRouter
 from ai_secretary.vault.models import Annotation, IdeaAnalysis, PaperResult, Project
@@ -1227,17 +1235,29 @@ def analyze_idea_multimodel(
     open_questions: str = "",
     tracker_file: str = "Project Tracker.md",
     vault_path: str | Path | None = None,
+    feedback_mode: str = "stress_test",
+    focus_area: str = "",
+    reviewer_comments: str = "",
+    on_critique: callable = None,
 ) -> IdeaAnalysis:
     """Analyze a project's research ideas using a 4-step multi-model dialogue.
 
-    Steps:
-        1. Gemini Pro (API) — Mathematical/scientific problem formulation
-        2. Claude CLI — Adversarial critique + evidence gathering (deep uses web search)
-        3. Gemini Pro (API) — Refined formulation addressing critique
-        4. Claude CLI (--resume) — Synthesize final report
+    The pipeline adapts based on ``feedback_mode``:
 
-    Raises RuntimeError if Claude CLI is not available (caller should fall
-    back to the standard ``analyze_idea`` pipeline).
+    - **explore**: Compare 3-4 research directions, evaluate, develop top one(s)
+    - **formulate**: Formalize approach with constructive feedback
+    - **stress_test**: Adversarial critique (default, original behavior)
+    - **pre_submit**: Simulate reviewer panel before submission
+    - **post_review**: Respond to actual reviewer comments (requires reviewer_comments)
+
+    Steps (model assignment is constant, prompts vary by mode):
+        1. Gemini Pro (API) — Formulation / exploration / review analysis
+        2. Claude CLI — Critique / evaluation / reviewer simulation / classification
+        3. Gemini Pro (API) — Refinement / development / response drafting
+        4. Claude CLI (--resume) — Synthesis / recommendation / rebuttal
+
+    If ``on_critique`` is provided, the pipeline pauses after step 2 to let
+    the researcher review and annotate the feedback before step 3.
 
     Args:
         project: The research project to analyze.
@@ -1254,8 +1274,24 @@ def analyze_idea_multimodel(
         open_questions: Open research questions text.
         tracker_file: Tracker filename.
         vault_path: Path to the Obsidian vault root.
+        feedback_mode: One of 'explore', 'formulate', 'stress_test',
+            'pre_submit', 'post_review'.
+        focus_area: Optional specific area to focus feedback on.
+        reviewer_comments: Actual reviewer comments (required for post_review).
+        on_critique: Optional callback(critique_text) -> str. Called after
+            step 2 with critique text. Return "" to address all points,
+            "SKIP" to skip refinement, or free-text guidance.
     """
     import tempfile
+
+    if feedback_mode not in MODE_PROMPTS:
+        raise ValueError(
+            f"Unknown feedback_mode '{feedback_mode}'. "
+            f"Choose from: {', '.join(MODE_PROMPTS)}"
+        )
+
+    if feedback_mode == "post_review" and not reviewer_comments:
+        raise ValueError("post_review mode requires reviewer_comments")
 
     # --- Context assembly (reuse existing helpers) ---
     ann_text = _build_annotations(annotations or project.annotations)
@@ -1276,6 +1312,40 @@ def analyze_idea_multimodel(
         if on_step:
             on_step(step_name, step_num, total_steps)
 
+    # --- Build prompt context dict ---
+    focus_instruction = (
+        FOCUS_AREA_INSTRUCTION.format(focus_area=focus_area) if focus_area else ""
+    )
+    evidence_instruction = (
+        MULTIMODEL_CRITIQUE_EVIDENCE_INSTRUCTION if deep else ""
+    )
+
+    ctx = {
+        "project_name": project.name,
+        "ai_context": ai_context or "(no persistent context yet)",
+        "project_tracker": tracker_text,
+        "annotations": ann_text,
+        "recent_papers": recent_text,
+        "analysis_evolution": evolution_summary,
+        "reference_context": reference_context,
+        "deep_extra": MULTIMODEL_DEEP_EXTRA if deep else "",
+        "focus_instruction": focus_instruction,
+        "existing_work": existing_work,
+        "paper_links": paper_links,
+        "evidence_instruction": evidence_instruction,
+        "open_questions": open_questions or "(no open questions tracked yet)",
+        "user_guidance_section": "",
+        "reviewer_comments": reviewer_comments or "",
+        # Filled progressively:
+        "formulation": "",
+        "critique": "",
+        "refined_formulation": "",
+    }
+
+    # --- Mode-based prompt selection ---
+    step1_tmpl, step2_tmpl, step3_tmpl, step4_tmpl = MODE_PROMPTS[feedback_mode]
+    labels = STEP_LABELS[feedback_mode]
+
     # --- Create Claude CLI backend ---
     from ai_secretary.chat.backend import create_backend
 
@@ -1284,8 +1354,9 @@ def analyze_idea_multimodel(
         raise RuntimeError("Claude CLI not available — cannot run multi-model analysis")
 
     # Write system prompt to a temp file
+    mode_extra = MODE_SYSTEM_EXTRAS.get(feedback_mode, "")
     system_content = MULTIMODEL_CLAUDE_SYSTEM.format(
-        tough_extra=MULTIMODEL_CLAUDE_SYSTEM_TOUGH_EXTRA if tough else "",
+        tough_extra=MULTIMODEL_CLAUDE_SYSTEM_TOUGH_EXTRA if tough else mode_extra,
     )
     tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False)
     tmp.write(system_content)
@@ -1295,52 +1366,33 @@ def analyze_idea_multimodel(
 
     try:
         # ==============================================================
-        # Step 1: Gemini Pro — Problem Formulation
+        # Step 1: Gemini Pro
         # ==============================================================
-        _report("Gemini Pro formulating", 1)
+        _report(labels[0], 1)
 
-        step1_prompt = MULTIMODEL_FORMULATION_PROMPT.format(
-            project_name=project.name,
-            ai_context=ai_context or "(no persistent context yet)",
-            project_tracker=tracker_text,
-            annotations=ann_text,
-            recent_papers=recent_text,
-            analysis_evolution=evolution_summary,
-            reference_context=reference_context,
-            deep_extra=MULTIMODEL_DEEP_EXTRA if deep else "",
-        )
+        step1_prompt = step1_tmpl.format(**ctx)
         formulation = router.generate(
             prompt=step1_prompt,
             role="thinker",
             max_tokens=max_formulation_tokens,
         ).content
+        ctx["formulation"] = formulation
 
         # ==============================================================
-        # Step 2: Claude CLI — Adversarial Critique
+        # Step 2: Claude CLI
         # ==============================================================
-        _report("Claude critiquing", 2)
+        _report(labels[1], 2)
 
-        evidence_instruction = (
-            MULTIMODEL_CRITIQUE_EVIDENCE_INSTRUCTION if deep else ""
-        )
-        critique_prompt = MULTIMODEL_CRITIQUE_PROMPT.format(
-            project_name=project.name,
-            formulation=formulation,
-            ai_context=ai_context or "(no persistent context yet)",
-            recent_papers=recent_text,
-            existing_work=existing_work,
-            paper_links=paper_links,
-            evidence_instruction=evidence_instruction,
-        )
-
+        step2_prompt = step2_tmpl.format(**ctx)
         response2 = claude_backend.send_message(
-            prompt=critique_prompt,
+            prompt=step2_prompt,
             system_prompt_path=system_prompt_path,
             working_dir=Path(cfg.vault_path),
             timeout=600 if deep else 300,
         )
         critique = response2.content
         session_id = response2.session_id
+        ctx["critique"] = critique
 
         if not session_id:
             raise RuntimeError(
@@ -1348,39 +1400,49 @@ def analyze_idea_multimodel(
             )
 
         if not critique or critique == "(no response)":
-            raise RuntimeError("Claude CLI returned empty critique")
+            raise RuntimeError("Claude CLI returned empty response in step 2")
+
+        # Detect API errors leaked into response content
+        if "API Error:" in critique or '"type":"error"' in critique:
+            raise RuntimeError(f"Claude CLI returned an API error in step 2: {critique[:200]}")
 
         # ==============================================================
-        # Step 3: Gemini Pro — Refined Formulation
+        # Critique checkpoint — let researcher review and steer
         # ==============================================================
-        _report("Gemini Pro refining", 3)
-
-        refine_prompt = MULTIMODEL_REFINE_PROMPT.format(
-            project_name=project.name,
-            formulation=formulation,
-            critique=critique,
-        )
-        refined_formulation = router.generate(
-            prompt=refine_prompt,
-            role="thinker",
-            max_tokens=4096,
-        ).content
+        skip_refine = False
+        if on_critique:
+            user_guidance = on_critique(critique)
+            if user_guidance == "SKIP":
+                skip_refine = True
+            elif user_guidance:
+                ctx["user_guidance_section"] = USER_GUIDANCE_SECTION.format(
+                    user_guidance=user_guidance,
+                )
 
         # ==============================================================
-        # Step 4: Claude CLI (resume) — Final Synthesis
+        # Step 3: Gemini Pro
         # ==============================================================
-        _report("Claude synthesizing", 4)
+        if skip_refine:
+            _report("Skipping refinement (researcher approved)", 3)
+            refined_formulation = formulation
+        else:
+            _report(labels[2], 3)
+            step3_prompt = step3_tmpl.format(**ctx)
+            refined_formulation = router.generate(
+                prompt=step3_prompt,
+                role="thinker",
+                max_tokens=4096,
+            ).content
+        ctx["refined_formulation"] = refined_formulation
 
-        synthesis_prompt = MULTIMODEL_SYNTHESIS_PROMPT.format(
-            project_name=project.name,
-            refined_formulation=refined_formulation,
-            open_questions=open_questions or "(no open questions tracked yet)",
-            analysis_evolution=evolution_summary,
-            paper_links=paper_links,
-        )
+        # ==============================================================
+        # Step 4: Claude CLI (resume)
+        # ==============================================================
+        _report(labels[3], 4)
 
+        step4_prompt = step4_tmpl.format(**ctx)
         response4 = claude_backend.send_message(
-            prompt=synthesis_prompt,
+            prompt=step4_prompt,
             system_prompt_path=system_prompt_path,
             working_dir=Path(cfg.vault_path),
             session_id=session_id,
@@ -1398,25 +1460,35 @@ def analyze_idea_multimodel(
     # ==============================================================
     # Assemble final output
     # ==============================================================
-    mode_label = "Multi-Model Deep" if deep else "Multi-Model"
-    critique_mode = "Tough — NeurIPS/ICML Reviewer" if tough else "Constructive"
+    mode_desc = FEEDBACK_MODES.get(feedback_mode, feedback_mode)
+    mode_label = f"{mode_desc}{' (Deep)' if deep else ''}"
+    critique_mode = "Tough — NeurIPS/ICML Reviewer" if tough else "Standard"
+
+    out_labels = OUTPUT_SECTION_LABELS[feedback_mode]
+    # out_labels: (step1_label, step2_label, step3_label)
 
     sections = []
     sections.append(
-        f"> [!info] Analysis Mode: {mode_label} | Critique: {critique_mode}"
+        f"> [!info] Mode: {mode_label} | Critique: {critique_mode}"
         f" | Models: Gemini Pro + Claude\n"
     )
-    sections.append(f"## Problem Formulation (Gemini Pro)\n\n{formulation}\n")
+    if focus_area:
+        sections.append(f"> [!tip] Focus: {focus_area}\n")
 
-    # Critique as collapsed callout
+    sections.append(f"## {out_labels[0]} (Gemini Pro)\n\n{formulation}\n")
+
+    # Critique/evaluation as collapsed callout
     critique_lines = critique.strip().splitlines()
     critique_callout = "\n".join(f"> {line}" for line in critique_lines)
     sections.append(
-        f"> [!warning]- Adversarial Critique (Claude) — {critique_mode}\n>\n"
+        f"> [!warning]- {out_labels[1]} (Claude) — {critique_mode}\n>\n"
         f"{critique_callout}\n"
     )
 
-    sections.append(f"## Refined Formulation (Gemini Pro)\n\n{refined_formulation}\n")
+    if not skip_refine:
+        sections.append(
+            f"## {out_labels[2]} (Gemini Pro)\n\n{refined_formulation}\n"
+        )
     sections.append(f"---\n\n{synthesis}\n")
 
     full = "\n".join(sections)
@@ -1433,5 +1505,5 @@ def analyze_idea_multimodel(
         refined_formulation=refined_formulation,
         novelty_assessment="",
         full_content=full,
-        mode=mode_label.lower().replace(" ", "-"),
+        mode=f"{feedback_mode}{'-deep' if deep else ''}",
     )

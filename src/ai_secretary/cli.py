@@ -1693,8 +1693,16 @@ Prioritize quality and impact over quantity. These should be papers every resear
 @click.option("-p", "--project", "project_name", default=None, help="Specific project name")
 @click.option("--deep", is_flag=True, help="Deep analysis with mathematical rigor")
 @click.option("--tough", is_flag=True, help="Harsh adversarial critique (NeurIPS reviewer mode)")
+@click.option(
+    "--mode", "feedback_mode", default=None,
+    type=click.Choice(["explore", "formulate", "stress-test", "pre-submit", "post-review"]),
+    help="Feedback mode (interactive selection if omitted with -p)",
+)
+@click.option("--focus", "focus_area", default="", help="Specific area to focus feedback on")
+@click.option("--reviews", "reviews_path", default=None, type=click.Path(exists=True),
+              help="Path to reviewer comments file (for post-review mode)")
 @click.pass_context
-def analyze(ctx, project_name, deep, tough):
+def analyze(ctx, project_name, deep, tough, feedback_mode, focus_area, reviews_path):
     """Analyze research ideas with AI (multi-step pipeline)."""
     from ai_secretary.analysis.idea_analyzer import analyze_idea
     from ai_secretary.memory.context import ProjectContext
@@ -1713,6 +1721,21 @@ def analyze(ctx, project_name, deep, tough):
         console.print("[yellow]No projects found.[/yellow]")
         return
 
+    # --- Normalize feedback_mode (CLI uses hyphens, code uses underscores) ---
+    _mode_cli_map = {
+        "explore": "explore",
+        "formulate": "formulate",
+        "stress-test": "stress_test",
+        "pre-submit": "pre_submit",
+        "post-review": "post_review",
+    }
+    resolved_mode = _mode_cli_map.get(feedback_mode) if feedback_mode else None
+
+    # --- Load reviewer comments if path provided ---
+    reviewer_comments = ""
+    if reviews_path:
+        reviewer_comments = Path(reviews_path).read_text(encoding="utf-8")
+
     for pname in project_names:
         mode_tags = []
         if deep:
@@ -1727,6 +1750,85 @@ def analyze(ctx, project_name, deep, tough):
         except FileNotFoundError:
             console.print(f"  [red]Project not found: {pname}[/red]")
             continue
+
+        # --- Interactive feedback mode selection (single project, no --mode) ---
+        proj_mode = resolved_mode
+        proj_focus = focus_area
+        proj_reviews = reviewer_comments
+
+        if project_name and not resolved_mode:
+            # Show project info
+            tracker_path = project.path / cfg.output.tracker_file
+            phase_str = ""
+            if tracker_path.exists():
+                try:
+                    raw_tracker = tracker_path.read_text(encoding="utf-8")
+                    import yaml as _yaml
+                    if raw_tracker.startswith("---"):
+                        fm_end = raw_tracker.find("---", 3)
+                        if fm_end != -1:
+                            fm = _yaml.safe_load(raw_tracker[3:fm_end])
+                            if fm and isinstance(fm, dict):
+                                phase_str = fm.get("phase", "")
+                except Exception:
+                    pass
+
+            # Find last analysis date
+            analysis_dir = project.path / cfg.output.analysis_folder
+            last_analysis = ""
+            if analysis_dir.exists():
+                analysis_files = sorted(analysis_dir.glob("*.md"), reverse=True)
+                if analysis_files:
+                    last_analysis = analysis_files[0].stem  # YYYY-MM-DD
+
+            info_parts = []
+            if phase_str:
+                info_parts.append(f"Phase: {phase_str}")
+            if last_analysis:
+                info_parts.append(f"Last analysis: {last_analysis}")
+            if info_parts:
+                console.print(f"  [dim]{' | '.join(info_parts)}[/dim]")
+
+            console.print("\n  [bold]What kind of feedback do you need?[/bold]")
+            console.print("  [cyan]1[/cyan] Explore     — compare research directions")
+            console.print("  [cyan]2[/cyan] Formulate   — help formalize an approach")
+            console.print("  [cyan]3[/cyan] Stress-test — adversarial critique [dim](default)[/dim]")
+            console.print("  [cyan]4[/cyan] Pre-submit  — simulate reviewer feedback")
+            console.print("  [cyan]5[/cyan] Post-review — respond to actual reviews")
+
+            choice = click.prompt("\n  Choose", default="3", show_default=False)
+            _choice_map = {
+                "1": "explore", "2": "formulate", "3": "stress_test",
+                "4": "pre_submit", "5": "post_review",
+                "explore": "explore", "formulate": "formulate",
+                "stress_test": "stress_test", "stress-test": "stress_test",
+                "pre_submit": "pre_submit", "pre-submit": "pre_submit",
+                "post_review": "post_review", "post-review": "post_review",
+            }
+            proj_mode = _choice_map.get(choice.strip(), "stress_test")
+
+            if not proj_focus:
+                proj_focus = click.prompt(
+                    "  Focus on anything specific? (Enter to skip)",
+                    default="", show_default=False,
+                )
+
+            if proj_mode == "post_review" and not proj_reviews:
+                reviews_file = click.prompt(
+                    "  Path to reviewer comments file",
+                    type=click.Path(exists=True),
+                )
+                proj_reviews = Path(reviews_file).read_text(encoding="utf-8")
+
+            from ai_secretary.analysis.prompts import FEEDBACK_MODES
+            console.print(
+                f"\n  [bold green]→ {FEEDBACK_MODES.get(proj_mode, proj_mode)}[/bold green]"
+                + (f" | Focus: {proj_focus}" if proj_focus else "")
+            )
+
+        # Default to stress_test when running all projects or mode not set
+        if not proj_mode:
+            proj_mode = "stress_test"
 
         # --- Find related annotations via qmd semantic search ---
         related_anns = _find_annotations_qmd(
@@ -1770,6 +1872,30 @@ def analyze(ctx, project_name, deep, tough):
             except Exception:
                 pass
 
+        # --- Critique checkpoint callback (interactive, single project only) ---
+        def _critique_checkpoint(critique_text: str) -> str:
+            """Show critique/feedback and let researcher steer refinement."""
+            console.print("\n[bold yellow]── Feedback from Claude ──[/bold yellow]\n")
+            console.print(critique_text)
+            console.print("\n[bold yellow]─────────────────────────[/bold yellow]\n")
+
+            guidance = click.prompt(
+                "  Which points should be addressed?\n"
+                "  [a]ll (default) / [s]kip refinement / or type your guidance",
+                default="a",
+                show_default=False,
+            )
+            guidance = guidance.strip()
+
+            if guidance.lower() in ("a", "all", ""):
+                return ""
+            elif guidance.lower() in ("s", "skip"):
+                return "SKIP"
+            else:
+                return guidance
+
+        on_critique_cb = _critique_checkpoint if project_name else None
+
         # --- Try multi-model analysis (Gemini Pro + Claude CLI) ---
         use_multimodel = True
         try:
@@ -1786,16 +1912,30 @@ def analyze(ctx, project_name, deep, tough):
         if use_multimodel:
             from ai_secretary.analysis.idea_analyzer import analyze_idea_multimodel
 
-            with Progress(
+            # We manage Progress manually so we can pause it for the
+            # interactive critique checkpoint.
+            progress = Progress(
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
                 console=console,
-            ) as progress:
-                task = progress.add_task("Step 1/4: Gemini Pro formulating...", total=None)
+            )
+            progress.start()
+            task = progress.add_task("Step 1/4: Starting...", total=None)
 
-                def on_step_mm(name: str, num: int, total: int):
-                    progress.update(task, description=f"Step {num}/{total}: {name}...")
+            def on_step_mm(name: str, num: int, total: int):
+                progress.update(task, description=f"Step {num}/{total}: {name}...")
 
+            # Wrap critique callback to pause/resume spinner
+            def _critique_with_pause(critique_text: str) -> str:
+                progress.stop()
+                try:
+                    return _critique_checkpoint(critique_text)
+                finally:
+                    progress.start()
+
+            on_critique_wrapped = _critique_with_pause if on_critique_cb else None
+
+            try:
                 try:
                     analysis = analyze_idea_multimodel(
                         project=project,
@@ -1812,10 +1952,16 @@ def analyze(ctx, project_name, deep, tough):
                         open_questions=open_questions_text,
                         tracker_file=cfg.output.tracker_file,
                         vault_path=cfg.vault_path,
+                        feedback_mode=proj_mode,
+                        focus_area=proj_focus,
+                        reviewer_comments=proj_reviews,
+                        on_critique=on_critique_wrapped,
                     )
                 except Exception as e:
                     use_multimodel = False
                     console.print(f"  [dim]Multi-model failed ({type(e).__name__}), falling back to API-only pipeline[/dim]")
+            finally:
+                progress.stop()
 
         if not use_multimodel:
             # --- Fallback: original multi-step analysis with progress ---
