@@ -153,10 +153,70 @@ def _api_get(endpoint: str) -> dict | list | None:
         return None
 
 
+def _get_inbox_id() -> str | None:
+    """Return the Inbox project ID, auto-discovering if needed.
+
+    The TickTick Open API ``GET /project`` does not list the Inbox.
+    The inbox ID (format ``inbox<user_id>``) is cached in
+    ``~/.ai-secretary/ticktick.json`` under the ``inbox_id`` key.
+
+    On first call, attempts auto-discovery by probing the API with
+    candidate IDs derived from existing project metadata.
+    """
+    config = _load_config()
+    inbox_id = config.get("inbox_id", "")
+    if inbox_id:
+        return inbox_id
+
+    # Auto-discover: the inbox ID is "inbox" + a numeric user ID.
+    # Try extracting candidate IDs from the project list response
+    # and probing the API.
+    projects = _api_get("/project")
+    if not isinstance(projects, list) or not projects:
+        return None
+
+    # Collect unique numeric suffixes from sortOrder fields
+    # (sortOrder often encodes the user ID in high bits)
+    candidates: set[str] = set()
+    for p in projects:
+        sort_order = p.get("sortOrder", 0)
+        if isinstance(sort_order, (int, float)) and sort_order != 0:
+            # Extract potential user ID from high bits
+            candidate = abs(int(sort_order)) >> 32
+            if candidate > 0:
+                candidates.add(f"inbox{candidate}")
+
+    # Try each candidate
+    for candidate in candidates:
+        result = _api_get(f"/project/{candidate}/data")
+        if isinstance(result, dict) and "tasks" in result:
+            config["inbox_id"] = candidate
+            _save_config(config)
+            return candidate
+
+    return None
+
+
+def set_inbox_id(inbox_id: str) -> None:
+    """Persist the Inbox project ID to config."""
+    config = _load_config()
+    config["inbox_id"] = inbox_id
+    _save_config(config)
+
+
 def get_all_projects() -> list[dict]:
-    """Get all TickTick projects."""
+    """Get all TickTick projects, including the Inbox."""
     result = _api_get("/project")
-    return result if isinstance(result, list) else []
+    projects = result if isinstance(result, list) else []
+
+    # The Open API omits the Inbox — add it if configured
+    inbox_id = _get_inbox_id()
+    if inbox_id:
+        existing_ids = {p["id"] for p in projects}
+        if inbox_id not in existing_ids:
+            projects.insert(0, {"id": inbox_id, "name": "Inbox"})
+
+    return projects
 
 
 def get_project_tasks(project_id: str) -> list[dict]:

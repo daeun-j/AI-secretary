@@ -1,17 +1,7 @@
 {
-  "agents": [
-    {
-      "agent_id": "a81f323517b97a300",
-      "agent_type": "oh-my-claudecode:explore-medium",
-      "started_at": "2026-03-17T18:30:22.269Z",
-      "parent_mode": "ultrawork",
-      "status": "failed",
-      "completed_at": "2026-03-17T18:32:19.889Z",
-      "duration_ms": 117620
-    }
-  ],
-  "total_spawned": 1,
+  "agents": [],
+  "total_spawned": 0,
   "total_completed": 0,
-  "total_failed": 1,
-  "last_updated": "2026-03-17T18:32:19.890Z"
+  "total_failed": 0,
+  "last_updated": "2026-03-18T19:07:29.238Z"
 }

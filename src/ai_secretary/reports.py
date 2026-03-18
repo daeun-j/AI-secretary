@@ -230,26 +230,34 @@ def gather_project_data(reader, cfg) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def gather_ticktick_context(deadline_only: bool = True) -> dict:
+def gather_ticktick_context(
+    deadline_only: bool = True,
+    horizon_days: int | None = 3,
+) -> dict:
     """Gather task data from TickTick if configured.
 
     Fetches all projects/tasks and classifies them into overdue,
-    due-today, and high-priority buckets.  Falls back gracefully
-    if TickTick is not configured or import fails.
+    due-today, upcoming, and high-priority buckets.  Falls back
+    gracefully if TickTick is not configured or import fails.
 
     Args:
         deadline_only: When True (default, for daily report), skip tasks
             without a due_date.  When False (for weekly report), include
             ALL open tasks.
+        horizon_days: When set, only include tasks with deadlines up to
+            this many days in the future (plus all overdue and due-today).
+            None means no horizon filter (include all).  Default is 3
+            for daily reports.
 
     Returns:
         Dict with keys: ``available``, ``overdue``, ``due_today``,
-        ``high_priority``, ``all_tasks``.
+        ``upcoming``, ``high_priority``, ``all_tasks``.
     """
     empty: dict = {
         "available": False,
         "overdue": [],
         "due_today": [],
+        "upcoming": [],
         "high_priority": [],
         "all_tasks": [],
     }
@@ -273,7 +281,13 @@ def gather_ticktick_context(deadline_only: bool = True) -> dict:
         }
         all_tasks: list[dict] = []
 
-        today_str = datetime.now().strftime("%Y-%m-%d")
+        today = datetime.now()
+        today_str = today.strftime("%Y-%m-%d")
+        horizon_str: str | None = None
+        if horizon_days is not None:
+            horizon_str = (today + timedelta(days=horizon_days)).strftime(
+                "%Y-%m-%d",
+            )
 
         for project in projects:
             tasks = get_project_tasks(project["id"])
@@ -282,12 +296,29 @@ def gather_ticktick_context(deadline_only: bool = True) -> dict:
                     continue  # Skip completed tasks
                 due_raw = task.get("dueDate", "") or ""
                 due_date = due_raw[:10] if due_raw else ""
+                start_raw = task.get("startDate", "") or ""
+                start_date = start_raw[:10] if start_raw else ""
                 if deadline_only and not due_date:
                     continue  # Skip tasks without a deadline
                 priority = task.get("priority", 0)
+                # Apply horizon filter: skip tasks due beyond the
+                # horizon.  Only exception: Duration tasks where
+                # today falls within [startDate, dueDate].
+                if (
+                    horizon_str
+                    and due_date
+                    and due_date > horizon_str
+                ):
+                    in_duration = (
+                        start_date
+                        and start_date <= today_str <= due_date
+                    )
+                    if not in_duration:
+                        continue
                 all_tasks.append({
                     "title": task.get("title", ""),
                     "due_date": due_date,
+                    "start_date": start_date,
                     "priority": priority,
                     "project": project_names.get(
                         task.get("projectId", ""), "",
@@ -299,6 +330,7 @@ def gather_ticktick_context(deadline_only: bool = True) -> dict:
         # Classify
         overdue: list[dict] = []
         due_today: list[dict] = []
+        upcoming: list[dict] = []
         high_priority: list[dict] = []
 
         for t in all_tasks:
@@ -307,17 +339,22 @@ def gather_ticktick_context(deadline_only: bool = True) -> dict:
                     overdue.append(t)
                 elif t["due_date"] == today_str:
                     due_today.append(t)
+                elif t["due_date"] > today_str:
+                    upcoming.append(t)
             if t["priority"] >= 3:
                 high_priority.append(t)
 
-        # Sort overdue by date ascending, high priority by priority descending
+        # Sort overdue by date ascending, upcoming by date ascending,
+        # high priority by priority descending
         overdue.sort(key=lambda x: x["due_date"])
+        upcoming.sort(key=lambda x: x["due_date"])
         high_priority.sort(key=lambda x: x["priority"], reverse=True)
 
         return {
             "available": True,
             "overdue": overdue,
             "due_today": due_today,
+            "upcoming": upcoming,
             "high_priority": high_priority,
             "all_tasks": all_tasks,
         }
@@ -550,7 +587,8 @@ def _generate_ai_insights(
                 "Generate 3-5 specific, concrete tasks for today. Each task should be actionable "
                 "and achievable in one day. Format as checkbox items:\n"
                 "- [ ] Task description\n\n"
-                "Consider: approaching deadlines, overdue TickTick tasks, papers to read, "
+                "Consider: today's calendar schedule and free time slots, approaching deadlines, "
+                "overdue TickTick tasks, papers to read, "
                 "stale AI context, and any issues mentioned in reflections.\n\n"
                 "### Warnings\n"
                 "Urgent issues that need immediate attention (approaching deadlines, overdue tasks).\n\n"
@@ -708,7 +746,10 @@ def _build_ticktick_section(tt: dict) -> list[str]:
     if not tt["available"]:
         return []
 
-    has_content = tt["overdue"] or tt["due_today"] or tt["high_priority"]
+    has_content = (
+        tt["overdue"] or tt["due_today"]
+        or tt.get("upcoming") or tt["high_priority"]
+    )
     if not has_content:
         return []
 
@@ -716,11 +757,14 @@ def _build_ticktick_section(tt: dict) -> list[str]:
 
     if tt["overdue"]:
         lines.append("")
-        lines.append("### Overdue")
+        lines.append("### Urgent")
+        lines.append("> [!warning] These tasks are past their deadline and need immediate attention.")
+        lines.append("")
         for t in tt["overdue"]:
             proj = f" [{t['project']}]" if t["project"] else ""
+            days_late = (datetime.now() - datetime.strptime(t["due_date"], "%Y-%m-%d")).days
             lines.append(
-                f"- {t['title']} (due: {t['due_date']}){proj}",
+                f"- {t['title']} (due: {t['due_date']}, {days_late}d overdue){proj}",
             )
 
     if tt["due_today"]:
@@ -729,6 +773,13 @@ def _build_ticktick_section(tt: dict) -> list[str]:
         for t in tt["due_today"]:
             proj = f" [{t['project']}]" if t["project"] else ""
             lines.append(f"- {t['title']}{proj}")
+
+    if tt.get("upcoming"):
+        lines.append("")
+        lines.append("### Upcoming")
+        for t in tt["upcoming"]:
+            proj = f" [{t['project']}]" if t["project"] else ""
+            lines.append(f"- {t['title']} (due: {t['due_date']}){proj}")
 
     if tt["high_priority"]:
         lines.append("")
@@ -1072,19 +1123,36 @@ def _build_context_for_ai(
                 parts.append(
                     f"- {e['start_time']}-{e['end_time']} {e['summary']}",
                 )
+        # Include available hours and free time slots
+        try:
+            from ai_secretary.calendar import compute_available_hours
+            free_hours, free_slots = compute_available_hours(cal_events)
+            parts.append(
+                f"Available: {free_hours:.1f}h free today (9:00-22:00)",
+            )
+            if free_slots:
+                slot_strs = [f"{s}-{e}" for s, e in free_slots]
+                parts.append(f"Free slots: {', '.join(slot_strs)}")
+        except Exception:
+            pass
 
     # TickTick
     if tt and tt.get("available"):
         parts.append("\n=== TICKTICK ===")
         if tt["overdue"]:
             parts.append(
-                f"Overdue: {len(tt['overdue'])} tasks "
-                f"({', '.join(t['title'] for t in tt['overdue'][:5])})",
+                f"URGENT — {len(tt['overdue'])} overdue tasks: "
+                f"{', '.join(t['title'] for t in tt['overdue'][:5])}",
             )
         if tt["due_today"]:
             parts.append(
                 f"Due today: {len(tt['due_today'])} tasks "
                 f"({', '.join(t['title'] for t in tt['due_today'][:5])})",
+            )
+        if tt.get("upcoming"):
+            parts.append(
+                f"Upcoming (next few days): {len(tt['upcoming'])} tasks "
+                f"({', '.join(t['title'] for t in tt['upcoming'][:5])})",
             )
         if tt["high_priority"]:
             parts.append(
@@ -1328,22 +1396,34 @@ def _build_weekly_ticktick_section(
 
     lines = ["## TickTick Summary", ""]
 
-    # --- Deadline Tasks ---
-    deadline_tasks = [t for t in tt["all_tasks"] if t.get("due_date")]
+    # --- Separate overdue from upcoming deadline tasks ---
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    overdue_tasks = [t for t in tt["all_tasks"] if t.get("due_date") and t["due_date"] < today_str]
+    deadline_tasks = [t for t in tt["all_tasks"] if t.get("due_date") and t["due_date"] >= today_str]
+
+    if overdue_tasks:
+        overdue_tasks.sort(key=lambda t: t["due_date"])
+        lines.append("### Urgent")
+        lines.append("> [!warning] These tasks are past their deadline and need immediate attention.")
+        lines.append("")
+        for t in overdue_tasks:
+            proj = f" [{t['project']}]" if t.get("project") else ""
+            days_late = (datetime.now() - datetime.strptime(t["due_date"], "%Y-%m-%d")).days
+            lines.append(
+                f"- {t['title']} (due: {t['due_date']}, {days_late}d overdue){proj}",
+            )
+        lines.append("")
+
     if deadline_tasks:
-        # Sort by due date ascending
         deadline_tasks.sort(key=lambda t: t["due_date"])
         lines.append("### Deadline Tasks")
         for t in deadline_tasks:
             proj = f" [{t['project']}]" if t.get("project") else ""
-            overdue_marker = ""
-            today_str = datetime.now().strftime("%Y-%m-%d")
-            if t["due_date"] < today_str:
-                overdue_marker = " \u26a0 overdue"
-            elif t["due_date"] == today_str:
-                overdue_marker = " \u2014 today"
+            today_marker = ""
+            if t["due_date"] == today_str:
+                today_marker = " — today"
             lines.append(
-                f"- {t['title']} (due: {t['due_date']}{overdue_marker}){proj}",
+                f"- {t['title']} (due: {t['due_date']}{today_marker}){proj}",
             )
         lines.append("")
 
@@ -1480,9 +1560,12 @@ def _generate_weekly_ai_sections(
             for t in tt_completed[:10]:
                 parts.append(f"  - {t['title']}")
             if tt["overdue"]:
-                parts.append(f"Overdue: {len(tt['overdue'])}")
+                parts.append(
+                    f"URGENT — {len(tt['overdue'])} overdue tasks:"
+                )
                 for t in tt["overdue"][:5]:
-                    parts.append(f"  - {t['title']} (due: {t['due_date']})")
+                    days_late = (datetime.now() - datetime.strptime(t["due_date"], "%Y-%m-%d")).days
+                    parts.append(f"  - {t['title']} (due: {t['due_date']}, {days_late}d overdue)")
             parts.append(f"Total open: {len(tt['all_tasks'])}")
 
         # --- Vault activity ---
@@ -1842,7 +1925,7 @@ def generate_weekly_report(
     project_names = [d["name"] for d in projects_data if not d.get("error")]
 
     vault_activity = gather_vault_activity(vault_path, project_names, cutoff=week_start)
-    tt = gather_ticktick_context(deadline_only=False)  # Include ALL tasks for weekly
+    tt = gather_ticktick_context(deadline_only=False, horizon_days=None)  # Include ALL tasks for weekly
     tt_completed = _gather_ticktick_completed(cutoff_str=week_start_str)
 
     # Project changes (this week: Monday to now)
@@ -2048,7 +2131,10 @@ def _generate_monthly_ai_sections(
             for t in tt_completed[:15]:
                 parts.append(f"  - {t['title']}")
             if tt["overdue"]:
-                parts.append(f"Overdue: {len(tt['overdue'])}")
+                parts.append(
+                    f"URGENT — {len(tt['overdue'])} overdue tasks: "
+                    f"{', '.join(t['title'] for t in tt['overdue'][:5])}"
+                )
             parts.append(f"Total open: {len(tt['all_tasks'])}")
 
         # Vault activity
@@ -2207,7 +2293,7 @@ def generate_monthly_report(
     month_end_yyyymmdd = month_end.strftime("%Y%m%d")
 
     vault_activity = gather_vault_activity(vault_path, project_names, cutoff=month_start)
-    tt = gather_ticktick_context(deadline_only=False)
+    tt = gather_ticktick_context(deadline_only=False, horizon_days=None)
     tt_completed = _gather_ticktick_completed(cutoff_str=month_start_str)
 
     # Project changes (this month)
@@ -2255,7 +2341,10 @@ def generate_monthly_report(
         open_tasks = [t for t in tt["all_tasks"] if not t.get("due_date")]
         lines.append(f"- Open: {len(deadline_tasks)} with deadlines, {len(open_tasks)} without")
         if tt["overdue"]:
-            lines.append(f"- Overdue: {len(tt['overdue'])}")
+            lines.append(f"- **Urgent**: {len(tt['overdue'])} overdue tasks")
+            for t in tt["overdue"]:
+                days_late = (datetime.now() - datetime.strptime(t["due_date"], "%Y-%m-%d")).days
+                lines.append(f"  - {t['title']} ({days_late}d overdue)")
     lines.append("")
 
     # (No per-task TickTick listing for monthly — stats already shown above)
