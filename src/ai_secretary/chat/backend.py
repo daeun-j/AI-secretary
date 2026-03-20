@@ -161,6 +161,13 @@ class ClaudeCLIBackend(ChatBackend):
 
     name = "Claude"
 
+    # Known install locations for the claude binary (fallback when not in PATH).
+    _KNOWN_PATHS = [
+        "/Applications/cmux.app/Contents/Resources/bin/claude",
+        os.path.expanduser("~/.claude/local/claude"),
+        "/usr/local/bin/claude",
+    ]
+
     def __init__(
         self,
         tools: list[str] | None = None,
@@ -168,17 +175,32 @@ class ClaudeCLIBackend(ChatBackend):
         self.tools = tools or [
             "WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep",
         ]
+        self._claude_bin: str | None = None
+
+    def _resolve_binary(self) -> str | None:
+        """Find the claude binary, caching the result."""
+        if self._claude_bin is not None:
+            return self._claude_bin
+        found = shutil.which("claude")
+        if not found:
+            for path in self._KNOWN_PATHS:
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    found = path
+                    break
+        self._claude_bin = found or ""
+        return found
 
     def is_available(self) -> bool:
-        return shutil.which("claude") is not None
+        return bool(self._resolve_binary())
 
     def build_interactive_cmd(
         self,
         system_prompt_path: Path,
         working_dir: Path,
     ) -> list[str]:
+        claude = self._resolve_binary() or "claude"
         cmd = [
-            "claude",
+            claude,
             "--system-prompt-file", str(system_prompt_path),
         ]
         if self.tools:
@@ -197,8 +219,9 @@ class ClaudeCLIBackend(ChatBackend):
         timeout: int = 900,
         max_retries: int = 3,
     ) -> CLIResponse:
+        claude = self._resolve_binary() or "claude"
         cmd = [
-            "claude", "-p", prompt,
+            claude, "-p", prompt,
             "--system-prompt-file", str(system_prompt_path),
             "--output-format", "json",
             "--max-turns", "30",

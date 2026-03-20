@@ -641,7 +641,11 @@ def _generate_ai_insights(
                 working_dir=Path(cfg.vault_path),
                 timeout=120,
             )
-            return response.content
+            text = response.content or ""
+            # Reject responses that look like CLI errors rather than insights
+            if text.lower().startswith("error:") or "not found" in text.lower():
+                return ""
+            return text
         finally:
             system_path.unlink(missing_ok=True)
 
@@ -1158,7 +1162,8 @@ def _build_context_for_ai(
             parts.append(
                 f"High priority: {len(tt['high_priority'])} tasks",
             )
-        parts.append(f"Total open: {len(tt['all_tasks'])} tasks")
+        deadline_open = [t for t in tt["all_tasks"] if t.get("due_date")]
+        parts.append(f"Open tasks with deadlines: {len(deadline_open)}")
 
     # Vault activity
     if vault_activity:
@@ -1204,9 +1209,12 @@ def _load_reflections(vault_path: Path, report_type: str, now: datetime) -> str:
     For ``weekly``: collects daily reflections from Monday through yesterday,
     plus last week's weekly reflection.
 
+    For ``monthly``: collects weekly reflections from all weeks in the
+    current month.
+
     Args:
         vault_path: Root path of the Obsidian vault.
-        report_type: One of ``daily`` or ``weekly``.
+        report_type: One of ``daily``, ``weekly``, or ``monthly``.
         now: Current datetime (for date calculations).
 
     Returns:
@@ -1229,9 +1237,10 @@ def _load_reflections(vault_path: Path, report_type: str, now: datetime) -> str:
         )
         if match:
             text = match.group(1).strip()
-            # Skip placeholder text
-            if text.startswith("> Write your"):
-                return ""
+            # Remove placeholder line(s), keep actual reflection below
+            lines = text.splitlines()
+            lines = [ln for ln in lines if not ln.strip().startswith("> Write your")]
+            text = "\n".join(lines).strip()
             return text
         return ""
 
@@ -1274,6 +1283,46 @@ def _load_reflections(vault_path: Path, report_type: str, now: datetime) -> str:
         weekly_reflection = _extract_reflection(weekly_path)
         if weekly_reflection:
             parts.append(f"Last week's reflection: {weekly_reflection}")
+
+        return "\n".join(parts)
+
+    if report_type == "monthly":
+        parts: list[str] = []
+        weekly_dir = vault_path / "1. Report" / "2.Weekly"
+
+        # Collect weekly reflections from the current month.
+        # Iterate weeks whose Monday falls in the current month (or whose
+        # range overlaps the month) up to the current week.
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        iso_year_now, iso_week_now, _ = now.isocalendar()
+
+        # Walk backwards from current week to find all weeks in this month
+        from datetime import date as _date
+
+        day = month_start
+        seen_weeks: set[str] = set()
+        while day <= now:
+            iso_year, iso_week, _ = day.isocalendar()
+            week_key = f"{iso_year}-W{iso_week:02d}"
+            if week_key not in seen_weeks:
+                seen_weeks.add(week_key)
+                weekly_path = weekly_dir / f"{week_key}.md"
+                reflection = _extract_reflection(weekly_path)
+                if reflection:
+                    parts.append(f"Week {iso_week} reflection: {reflection}")
+            day += timedelta(days=1)
+
+        # Also collect daily reflections for the current month
+        daily_dir = vault_path / "1. Report" / "1.Daily"
+        day = month_start
+        yesterday = now - timedelta(days=1)
+        while day <= yesterday:
+            path = daily_dir / f"{day.strftime('%Y-%m-%d')}.md"
+            reflection = _extract_reflection(path)
+            if reflection:
+                label = day.strftime("%A (%Y-%m-%d)")
+                parts.append(f"{label}: {reflection}")
+            day += timedelta(days=1)
 
         return "\n".join(parts)
 
@@ -1427,23 +1476,6 @@ def _build_weekly_ticktick_section(
             )
         lines.append("")
 
-    # --- Open Tasks (no deadline) ---
-    open_tasks = [t for t in tt["all_tasks"] if not t.get("due_date")]
-    if open_tasks:
-        # Sort by priority descending
-        open_tasks.sort(key=lambda t: t.get("priority", 0), reverse=True)
-        lines.append("### Open Tasks")
-        for t in open_tasks:
-            proj = f" [{t['project']}]" if t.get("project") else ""
-            pri_label = ""
-            pri = t.get("priority", 0)
-            if pri >= 5:
-                pri_label = " (high)"
-            elif pri >= 3:
-                pri_label = " (medium)"
-            lines.append(f"- {t['title']}{pri_label}{proj}")
-        lines.append("")
-
     # --- Completed This Week ---
     if tt_completed:
         lines.append("### Completed This Week")
@@ -1453,11 +1485,9 @@ def _build_weekly_ticktick_section(
         lines.append("")
 
     # Summary line
-    total = len(deadline_tasks) + len(open_tasks)
     lines.append(
         f"> {len(tt_completed)} completed, "
-        f"{len(deadline_tasks)} with deadlines, "
-        f"{len(open_tasks)} open",
+        f"{len(deadline_tasks)} with deadlines",
     )
     lines.append("")
 
@@ -1566,7 +1596,8 @@ def _generate_weekly_ai_sections(
                 for t in tt["overdue"][:5]:
                     days_late = (datetime.now() - datetime.strptime(t["due_date"], "%Y-%m-%d")).days
                     parts.append(f"  - {t['title']} (due: {t['due_date']}, {days_late}d overdue)")
-            parts.append(f"Total open: {len(tt['all_tasks'])}")
+            deadline_open = [t for t in tt["all_tasks"] if t.get("due_date")]
+            parts.append(f"Open tasks with deadlines: {len(deadline_open)}")
 
         # --- Vault activity ---
         parts.append("\n=== VAULT ACTIVITY ===")
@@ -2068,6 +2099,7 @@ def _generate_monthly_ai_sections(
     focus_data: dict,
     reading_digest: dict,
     cfg,
+    reflections: str = "",
 ) -> str:
     """Generate comprehensive monthly AI sections using Claude CLI.
 
@@ -2135,7 +2167,8 @@ def _generate_monthly_ai_sections(
                     f"URGENT — {len(tt['overdue'])} overdue tasks: "
                     f"{', '.join(t['title'] for t in tt['overdue'][:5])}"
                 )
-            parts.append(f"Total open: {len(tt['all_tasks'])}")
+            deadline_open = [t for t in tt["all_tasks"] if t.get("due_date")]
+            parts.append(f"Open tasks with deadlines: {len(deadline_open)}")
 
         # Vault activity
         parts.append("\n=== VAULT ACTIVITY (30 days) ===")
@@ -2183,6 +2216,11 @@ def _generate_monthly_ai_sections(
         if reading_digest["total_items"] > 0:
             parts.append(f"\n=== READING === ({reading_digest['checked']}/{reading_digest['total_items']} completed, {reading_digest['completion_pct']:.0f}%)")
 
+        # Reflections (weekly + daily from this month)
+        if reflections:
+            parts.append("\n=== REFLECTIONS THIS MONTH ===")
+            parts.append(reflections)
+
         context_text = "\n".join(parts)
 
         system_content = (
@@ -2225,6 +2263,7 @@ def _generate_monthly_ai_sections(
             "- Overall assessment of the month\n"
             "- Specific praise for what went well\n"
             "- Frank concerns about pace, focus, or direction\n"
+            "- Reference specific weekly/daily reflections if available -- what themes emerge?\n"
             "- One key strategic recommendation for next month\n"
             "Tone: experienced mentor, direct, caring but not sugarcoating.\n\n"
             "## Goals for Next Month\n"
@@ -2311,6 +2350,9 @@ def generate_monthly_report(
     # Reading digest
     reading_digest = _scan_monthly_reading(vault_path, now)
 
+    # Load weekly + daily reflections from this month for AI context
+    reflections = _load_reflections(vault_path, "monthly", now)
+
     # ── Build Markdown Report ──
     lines: list[str] = []
 
@@ -2361,6 +2403,7 @@ def generate_monthly_report(
             focus_data=focus_data,
             reading_digest=reading_digest,
             cfg=cfg,
+            reflections=reflections,
         )
         if ai_text:
             has_ai_insights = True
@@ -2814,3 +2857,130 @@ def sync_vault_completions(
         pass
 
     return stats
+
+
+# ---------------------------------------------------------------------------
+# Backfill AI insights into existing reports
+# ---------------------------------------------------------------------------
+
+
+def backfill_ai_insights(
+    cfg,
+    reader,
+    report_type: str = "daily",
+    date_str: str | None = None,
+) -> tuple[bool, str, Path | None]:
+    """Backfill missing AI Insights into an existing report.
+
+    Reads the report file, checks if AI Insights are present,
+    and if missing, generates them using the report's own content as context.
+
+    Args:
+        cfg: Application ``Config`` object.
+        reader: ``VaultReader`` instance.
+        report_type: One of ``"daily"``, ``"weekly"``, or ``"monthly"``.
+        date_str: Date string (``YYYY-MM-DD`` for daily, ``YYYY-WNN`` for
+            weekly, ``YYYY-MM`` for monthly). Defaults to today/current.
+
+    Returns:
+        Tuple of ``(success, message, report_path)``.
+    """
+    vault_path = Path(cfg.vault_path)
+    now = datetime.now()
+
+    # ── Determine default date string ──
+    if date_str is None:
+        if report_type == "daily":
+            date_str = now.strftime("%Y-%m-%d")
+        elif report_type == "weekly":
+            date_str = f"{now.strftime('%Y')}-W{now.isocalendar()[1]:02d}"
+        elif report_type == "monthly":
+            date_str = now.strftime("%Y-%m")
+        else:
+            return (False, f"Unknown report type: {report_type}", None)
+
+    # ── Resolve report file path ──
+    type_dirs = {
+        "daily": "1.Daily",
+        "weekly": "2.Weekly",
+        "monthly": "3.Monthly",
+    }
+    subdir = type_dirs.get(report_type)
+    if subdir is None:
+        return (False, f"Unknown report type: {report_type}", None)
+
+    report_path = vault_path / "1. Report" / subdir / f"{date_str}.md"
+
+    if not report_path.exists():
+        return (False, "Report file not found", None)
+
+    content = report_path.read_text(encoding="utf-8")
+
+    # ── Check if AI insights are already present ──
+    ai_markers = {
+        "daily": "## AI Insights",
+        "weekly": "## Productivity Analysis",
+        "monthly": "## Research Progress",
+    }
+    # Monthly may also use "## Strategic Assessment" as marker
+    marker = ai_markers.get(report_type, "## AI Insights")
+    if marker in content:
+        return (False, "AI insights already present", report_path)
+    if report_type == "monthly" and "## Strategic Assessment" in content:
+        return (False, "AI insights already present", report_path)
+
+    # ── Strip YAML frontmatter to get report body ──
+    report_body = content
+    if content.startswith("---"):
+        end_idx = content.find("---", 3)
+        if end_idx != -1:
+            report_body = content[end_idx + 3:].strip()
+
+    # ── Generate AI insights using report body as context ──
+    ai_text = _generate_ai_insights(report_body, report_type, cfg)
+    if not ai_text:
+        return (False, "AI insight generation failed (Claude CLI unavailable?)", report_path)
+
+    # ── Insert AI text into the existing report ──
+    if report_type == "daily":
+        ai_section = f"## AI Insights\n{ai_text}\n\n"
+        inserted = False
+        for insert_marker in ["## Suggested Actions", "## Reflection"]:
+            if insert_marker in content:
+                content = content.replace(insert_marker, f"{ai_section}{insert_marker}", 1)
+                inserted = True
+                break
+        if not inserted:
+            # Append at end if no markers found
+            content = content.rstrip() + "\n\n" + ai_section
+
+    elif report_type == "weekly":
+        ai_section = f"{ai_text}\n\n"
+        inserted = False
+        for insert_marker in ["## Action Items", "## Reflection"]:
+            if insert_marker in content:
+                content = content.replace(insert_marker, f"{ai_section}{insert_marker}", 1)
+                inserted = True
+                break
+        if not inserted:
+            content = content.rstrip() + "\n\n" + ai_section
+
+    elif report_type == "monthly":
+        import re
+
+        ai_section = f"{ai_text}\n\n"
+        # Remove fallback "## Goals for Next Month" section
+        content = re.sub(
+            r"## Goals for Next Month\n(?:- \[[ x]\] .*\n)*\n*",
+            "",
+            content,
+        )
+        if "## Reflection" in content:
+            content = content.replace("## Reflection", f"{ai_section}## Reflection", 1)
+        else:
+            content = content.rstrip() + "\n\n" + ai_section
+
+    # ── Write back ──
+    report_path.write_text(content, encoding="utf-8")
+
+    return (True, "AI insights backfilled successfully", report_path)

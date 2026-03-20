@@ -736,6 +736,34 @@ def report_monthly(ctx, no_ai):
     console.print()
 
 
+@report.command("backfill")
+@click.option("--type", "report_type", type=click.Choice(["daily", "weekly", "monthly"]), default="daily", help="Report type to backfill")
+@click.option("--date", "date_str", default=None, help="Date string (YYYY-MM-DD for daily, YYYY-WNN for weekly, YYYY-MM for monthly)")
+@click.pass_context
+def report_backfill(ctx, report_type, date_str):
+    """Backfill missing AI insights into an existing report."""
+    from ai_secretary.reports import backfill_ai_insights
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+    reader = _get_vault_reader(cfg)
+
+    console.print(f"[bold cyan]Checking {report_type} report for missing AI insights...[/bold cyan]")
+
+    success, message, report_path = backfill_ai_insights(cfg, reader, report_type, date_str)
+
+    if success:
+        console.print(f"  [green]{message}[/green]")
+        console.print(f"  [dim]Updated:[/dim] {report_path}")
+    else:
+        console.print(f"  [yellow]{message}[/yellow]")
+        if report_path:
+            console.print(f"  [dim]File:[/dim] {report_path}")
+        # Exit 1 when generation failed (not when already present)
+        if "failed" in message.lower() or "not found" in message.lower():
+            ctx.exit(1)
+    console.print()
+
+
 @report.command("reading-list")
 @click.pass_context
 def report_reading_list(ctx):

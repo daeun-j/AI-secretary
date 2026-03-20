@@ -1,8 +1,12 @@
 README.md
 pyproject.toml
 src/ai_secretary/__init__.py
+src/ai_secretary/calendar.py
 src/ai_secretary/cli.py
 src/ai_secretary/config.py
+src/ai_secretary/interests.py
+src/ai_secretary/reports.py
+src/ai_secretary/ticktick.py
 src/ai_secretary.egg-info/PKG-INFO
 src/ai_secretary.egg-info/SOURCES.txt
 src/ai_secretary.egg-info/dependency_links.txt
@@ -17,6 +21,11 @@ src/ai_secretary/analysis/questions.py
 src/ai_secretary/analysis/summarizer.py
 src/ai_secretary/arxiv/__init__.py
 src/ai_secretary/arxiv/search.py
+src/ai_secretary/chat/__init__.py
+src/ai_secretary/chat/backend.py
+src/ai_secretary/chat/context.py
+src/ai_secretary/chat/evaluate.py
+src/ai_secretary/chat/passthrough.py
 src/ai_secretary/llm/__init__.py
 src/ai_secretary/llm/base.py
 src/ai_secretary/llm/gemini.py
@@ -32,6 +41,7 @@ src/ai_secretary/vault/obsidian_cli.py
 src/ai_secretary/vault/reader.py
 src/ai_secretary/vault/writer.py
 tests/test_arxiv.py
+tests/test_chat_backend.py
 tests/test_idea_management.py
 tests/test_obsidian_cli.py
 tests/test_questions.py

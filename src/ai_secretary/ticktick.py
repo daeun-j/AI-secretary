@@ -562,48 +562,70 @@ _V2_SESSION_PATH = Path.home() / ".ai-secretary" / "ticktick_v2_session.json"
 def _v2_login(username: str, password: str) -> dict | None:
     """Authenticate with TickTick V2 API and return session cookies.
 
-    Caches the session token to avoid repeated logins (and rate limits).
-    Returns dict of cookies on success, None on failure.
+    Uses ``httpx`` (matching the ticktick-sdk approach) with a proper device
+    ID format.  Caches the session token to avoid repeated logins.
+    Returns dict of cookies on success, ``None`` on failure.
     """
     # Try cached session first
     cached = _v2_load_session()
     if cached:
         return cached
 
-    import http.cookiejar
+    import sys
 
-    url = "https://api.ticktick.com/api/v2/user/signon?wc=true&remember=true"
-    body = json.dumps({"username": username, "password": password}).encode()
-
-    cookie_jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(cookie_jar),
-    )
-
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (rv:145.0) Firefox/145.0",
-            "X-Device": json.dumps({
-                "platform": "web",
-                "version": 6430,
-                "id": "ai-secretary-focus",
-            }),
-        },
-        method="POST",
-    )
     try:
-        with opener.open(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode())
-            cookies = {c.name: c.value for c in cookie_jar}
-            if data.get("token"):
-                cookies["t"] = data["token"]
-            if cookies:
-                _v2_save_session(cookies)
-            return cookies if cookies else None
-    except (urllib.error.URLError, json.JSONDecodeError):
+        import httpx
+    except ImportError:
+        print("Warning: httpx not installed, cannot fetch focus data", file=sys.stderr)
+        return None
+
+    # Generate a MongoDB-style ObjectId (24 hex chars) as device ID.
+    # Must be a proper ObjectId format — TickTick rejects other formats.
+    import os as _os
+    import time
+    timestamp = int(time.time()).to_bytes(4, "big")
+    random_bytes = _os.urandom(5)
+    counter = _os.urandom(3)
+    device_id = (timestamp + random_bytes + counter).hex()
+
+    url = "https://api.ticktick.com/api/v2/user/signon"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (rv:145.0) Firefox/145.0",
+        "X-Device": json.dumps({
+            "platform": "web",
+            "version": 6430,
+            "id": device_id,
+        }),
+    }
+
+    try:
+        with httpx.Client(timeout=15) as client:
+            response = client.post(
+                url,
+                params={"wc": "true", "remember": "true"},
+                json={"username": username, "password": password},
+                headers=headers,
+            )
+
+        if not response.is_success:
+            try:
+                err = response.json()
+                msg = err.get("errorMessage", response.text)
+            except Exception:
+                msg = response.text
+            print(f"Warning: TickTick V2 login failed (HTTP {response.status_code}): {msg}", file=sys.stderr)
+            return None
+
+        data = response.json()
+        cookies = {c.name: c.value for c in response.cookies.jar}
+        if data.get("token"):
+            cookies["t"] = data["token"]
+        if cookies:
+            _v2_save_session(cookies)
+        return cookies if cookies else None
+
+    except Exception as exc:
+        print(f"Warning: TickTick V2 login error: {exc}", file=sys.stderr)
         return None
 
 
@@ -646,24 +668,32 @@ def _v2_save_session(cookies: dict) -> None:
 
 def _v2_get(endpoint: str, cookies: dict) -> list | dict | None:
     """Make a GET request to the TickTick V2 API with session cookies."""
-    url = f"https://api.ticktick.com/api/v2{endpoint}"
-    cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Cookie": cookie_str,
-            "User-Agent": "Mozilla/5.0 (rv:145.0) Firefox/145.0",
-        },
-    )
+    import sys
+
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
+        import httpx
+    except ImportError:
+        return None
+
+    url = f"https://api.ticktick.com/api/v2{endpoint}"
+    httpx_cookies = httpx.Cookies(cookies)
+
+    try:
+        with httpx.Client(timeout=15) as client:
+            response = client.get(
+                url,
+                cookies=httpx_cookies,
+                headers={"User-Agent": "Mozilla/5.0 (rv:145.0) Firefox/145.0"},
+            )
+        if response.status_code in (401, 403):
             # Session expired — clear cache so next call re-authenticates
             _V2_SESSION_PATH.unlink(missing_ok=True)
-        return None
-    except (urllib.error.URLError, json.JSONDecodeError):
+            return None
+        if not response.is_success:
+            return None
+        return response.json()
+    except Exception as exc:
+        print(f"Warning: V2 API GET {endpoint} failed: {exc}", file=sys.stderr)
         return None
 
 
