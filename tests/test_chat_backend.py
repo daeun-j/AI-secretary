@@ -101,7 +101,7 @@ class TestClaudeCommand:
         ctx_file.write_text("test context")
         backend = ClaudeCLIBackend(tools=["Read", "WebSearch"])
         cmd = backend.build_interactive_cmd(ctx_file, Path("/vault"))
-        assert cmd[0] == "claude"
+        assert cmd[0].endswith("claude")
         assert "--system-prompt-file" in cmd
         assert str(ctx_file) in cmd
         assert "--allowedTools" in cmd

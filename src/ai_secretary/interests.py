@@ -18,6 +18,18 @@ import yaml
 INTEREST_PROFILE_PATH = Path.home() / ".ai-secretary" / "interest_profile.md"
 
 
+def _sync_profile_to_vault(vault_path: Path) -> None:
+    """Copy interest profile into the vault's Agent/ folder."""
+    dest = vault_path / "Agent" / "interest_profile.md"
+    if INTEREST_PROFILE_PATH.exists():
+        import shutil
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(INTEREST_PROFILE_PATH, dest)
+        except OSError:
+            pass
+
+
 def scan_recent_annotations(
     vault_path: Path,
     days: int = 30,
@@ -286,6 +298,7 @@ Be specific and technical. Base everything on the actual papers they read, not a
     # Save profile
     INTEREST_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
     INTEREST_PROFILE_PATH.write_text(profile, encoding="utf-8")
+    _sync_profile_to_vault(vault_path)
 
     return profile
 
@@ -381,6 +394,7 @@ Output the COMPLETE updated profile in the same format.
 
     # Save updated profile
     INTEREST_PROFILE_PATH.write_text(updated_profile, encoding="utf-8")
+    _sync_profile_to_vault(vault_path)
     return updated_profile
 
 

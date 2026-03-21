@@ -13,7 +13,14 @@
       "Bash(ai-secretary vault:*)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(npm install:*)",
-      "WebFetch(domain:api.github.com)"
+      "WebFetch(domain:api.github.com)",
+      "Bash(conda create:*)",
+      "Bash(namoo-ai --help)",
+      "Bash(chmod +x /home/yoo/.ai-secretary/scripts/*.sh)",
+      "Bash(mkdir -p /home/yoo/.ai-secretary/logs)",
+      "Bash(bash /home/yoo/.ai-secretary/scripts/schedule.sh on)",
+      "Bash(bash /home/yoo/.ai-secretary/scripts/schedule.sh status)",
+      "Bash(crontab -l)"
     ]
   }
 }

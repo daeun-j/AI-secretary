@@ -7,6 +7,7 @@ from pathlib import Path
 from ai_secretary.config import Config, RoleConfig
 from ai_secretary.llm.base import BaseLLM, LLMResponse
 from ai_secretary.llm.gemini import GeminiClient
+from ai_secretary.llm.ollama_client import OllamaClient
 from ai_secretary.llm.openai_client import OpenAIClient
 
 
@@ -91,6 +92,8 @@ class LLMRouter:
                 if not key:
                     raise ValueError("Gemini API key not configured")
                 self._clients[cache_key] = GeminiClient(api_key=key, model=model)
+            elif provider == "ollama":
+                self._clients[cache_key] = OllamaClient(model=model)
             elif provider == "openai":
                 key = self._config.openai_api_key
                 if not key:

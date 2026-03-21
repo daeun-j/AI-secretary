@@ -209,6 +209,8 @@ class TestCreateNote:
 class TestSearchNotes:
     def test_search_notes(self, mock_vault):
         ocli = ObsidianCLI(mock_vault)
+        # Force grep fallback — qmd won't have a collection for temp dirs
+        ocli._qmd_available = False
         results = ocli.search_notes("diffusion")
 
         assert len(results) >= 1

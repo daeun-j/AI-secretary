@@ -1446,10 +1446,16 @@ def _find_annotations_qmd(
     project_cfg = cfg.projects.get(project_name)
     search_terms = [project_name]
     if project_cfg:
-        search_terms.extend(project_cfg.main_keywords[:5])
-        search_terms.extend(project_cfg.extra_keywords[:3])
-    search_terms.extend(project.keywords[:5])
-    query = " ".join(dict.fromkeys(search_terms))  # deduplicate, preserve order
+        search_terms.extend(project_cfg.main_keywords[:3])
+    search_terms.extend(project.keywords[:3])
+    # qmd fails on very long queries; keep under ~120 chars
+    unique_terms = list(dict.fromkeys(search_terms))
+    query = ""
+    for term in unique_terms:
+        candidate = f"{query} {term}".strip() if query else term
+        if len(candidate) > 120:
+            break
+        query = candidate
 
     # Try qmd semantic search
     try:

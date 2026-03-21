@@ -12,19 +12,19 @@ DEFAULT_PERSONAS_DIR = Path.home() / ".ai-secretary" / "personas"
 
 class RoleConfig(BaseModel):
     """Configuration for a single LLM role."""
-    provider: str  # "gemini" or "openai"
+    provider: str  # "gemini", "openai", or "ollama"
     model: str
     persona: str  # filename in personas/ dir
     temperature: float = 0.7
 
 
 DEFAULT_ROLES = {
-    "searcher": RoleConfig(provider="gemini", model="gemini-2.0-flash", persona="searcher.md", temperature=0.1),
-    "summarizer": RoleConfig(provider="gemini", model="gemini-2.0-flash", persona="summarizer.md", temperature=0.3),
-    "connector": RoleConfig(provider="openai", model="gpt-4o-mini", persona="connector.md", temperature=0.4),
-    "thinker": RoleConfig(provider="openai", model="gpt-4o", persona="thinker.md", temperature=0.5),
-    "evaluator": RoleConfig(provider="openai", model="gpt-4o-mini", persona="evaluator.md", temperature=0.3),
-    "context_builder": RoleConfig(provider="gemini", model="gemini-2.0-flash", persona="context_builder.md", temperature=0.3),
+    "searcher": RoleConfig(provider="ollama", model="qwen3:latest", persona="searcher.md", temperature=0.1),
+    "summarizer": RoleConfig(provider="ollama", model="qwen3:latest", persona="summarizer.md", temperature=0.3),
+    "connector": RoleConfig(provider="ollama", model="qwen3:latest", persona="connector.md", temperature=0.4),
+    "thinker": RoleConfig(provider="gemini", model="gemini-3.1-pro-preview", persona="thinker.md", temperature=0.5),
+    "evaluator": RoleConfig(provider="gemini", model="gemini-3.1-pro-preview", persona="evaluator.md", temperature=0.3),
+    "context_builder": RoleConfig(provider="ollama", model="qwen3:latest", persona="context_builder.md", temperature=0.3),
 }
 
 

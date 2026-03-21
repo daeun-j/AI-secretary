@@ -503,6 +503,39 @@ def _extract_novelty_level(novelty_text: str) -> str:
 # Deep mode: Evidence gathering & verification helpers
 # ---------------------------------------------------------------------------
 
+_STOP_WORDS = frozenset(
+    "a an the is are was were be been being have has had do does did "
+    "will would shall should may might can could of in to for on with "
+    "at by from as into through during before after above below between "
+    "and or but not no nor so yet both either neither each every all "
+    "any few more most other some such than too very this that these those "
+    "it its we our they their he she his her which what where when how "
+    "i my me you your if then also".split()
+)
+
+
+def _extract_search_terms(text: str, max_chars: int = 120) -> str:
+    """Extract key terms from text for a concise search query."""
+    # Tokenize, lowercase, drop stop words and short tokens
+    words = re.findall(r"[a-zA-Z][a-zA-Z0-9-]+", text)
+    seen = set()
+    terms = []
+    for w in words:
+        low = w.lower()
+        if low in _STOP_WORDS or len(low) < 3 or low in seen:
+            continue
+        seen.add(low)
+        terms.append(low)
+    # Build query up to max_chars
+    query = ""
+    for term in terms:
+        candidate = f"{query} {term}".strip() if query else term
+        if len(candidate) > max_chars:
+            break
+        query = candidate
+    return query or text[:max_chars]
+
+
 def _clean_qmd_snippet(snippet: str) -> str:
     """Remove diff markers and other artifacts from qmd search snippets."""
     lines = snippet.splitlines()
@@ -622,11 +655,11 @@ def _gather_evidence(
             ocli = ObsidianCLI(str(vault_path), vault_name=vault_name)
             if ocli.qmd_available:
                 vault_root = Path(vault_path)
-                # Extract key claims from formulation for targeted search
+                # Extract key terms from formulation for targeted search
+                formulation_query = _extract_search_terms(formulation)
                 search_queries = [
                     project_name,
-                    # Use first 200 chars of formulation as search context
-                    formulation[:200],
+                    formulation_query,
                 ]
                 vault_hits = []
                 for sq in search_queries:

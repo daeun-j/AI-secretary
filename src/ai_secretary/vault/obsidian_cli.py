@@ -96,6 +96,10 @@ class ObsidianCLI:
         if not self.qmd_available:
             return []
 
+        # qmd fails on very long queries; truncate to ~150 chars
+        if len(query) > 150:
+            query = query[:150].rsplit(" ", 1)[0]
+
         cmd_map = {"keyword": "search", "semantic": "vsearch", "hybrid": "query"}
         qmd_cmd = cmd_map.get(mode, "query")
 
