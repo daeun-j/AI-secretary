@@ -20,7 +20,8 @@
       "Bash(mkdir -p /home/yoo/.ai-secretary/logs)",
       "Bash(bash /home/yoo/.ai-secretary/scripts/schedule.sh on)",
       "Bash(bash /home/yoo/.ai-secretary/scripts/schedule.sh status)",
-      "Bash(crontab -l)"
+      "Bash(crontab -l)",
+      "Bash(gh api:*)"
     ]
   }
 }
