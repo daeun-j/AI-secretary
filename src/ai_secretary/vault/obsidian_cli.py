@@ -110,7 +110,11 @@ class ObsidianCLI:
         try:
             result = self._run_qmd(args)
             return json.loads(result.stdout)
-        except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as e:
+        except subprocess.CalledProcessError as e:
+            stderr = (e.stderr or "").strip()
+            logger.warning(f"qmd search failed: {stderr or e}")
+            return []
+        except (OSError, json.JSONDecodeError) as e:
             logger.warning(f"qmd search failed: {e}")
             return []
 

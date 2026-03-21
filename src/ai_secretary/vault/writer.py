@@ -13,6 +13,30 @@ from ai_secretary.vault.models import (
 )
 
 
+def _fix_unclosed_code_fences(text: str) -> str:
+    """Close any unclosed code fences in markdown text."""
+    in_fence = False
+    lines = text.split("\n")
+    result = []
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if in_fence:
+                # Closing fence
+                in_fence = False
+            else:
+                # Opening fence
+                in_fence = True
+        elif in_fence and stripped.startswith("## "):
+            # A heading inside a code block means the fence was never closed
+            result.append("```")
+            in_fence = False
+        result.append(line)
+    if in_fence:
+        result.append("```")
+    return "\n".join(result)
+
+
 def _frontmatter(meta: dict) -> str:
     """Render YAML frontmatter block."""
     dumped = yaml.dump(meta, default_flow_style=False, sort_keys=False, allow_unicode=True)
@@ -245,7 +269,7 @@ def write_idea_analysis(
     lines.append(f"# Idea Analysis - {date_str}\n\n")
 
     if analysis.full_content:
-        lines.append(analysis.full_content)
+        lines.append(_fix_unclosed_code_fences(analysis.full_content))
     else:
         if analysis.problem_formulation:
             lines.append("## Problem Formulation\n\n")
