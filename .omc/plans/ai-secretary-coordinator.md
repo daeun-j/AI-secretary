@@ -23,7 +23,7 @@ Design a high-level AI Secretary coordinator that uses Claude CLI as the brain. 
 | Claude CLI | `/home/yoo/.local/bin/claude` v2.1.81 | Has Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch |
 | Qwen3 (Ollama) | Local | Light tasks: search scoring, summarization, connections, context building |
 | Gemini 3.1 Pro | API | Heavy analysis: thinker, evaluator roles |
-| Cron jobs | crontab | Daily 8am, weekly Sun 8pm, monthly, hourly backfill |
+| Cron jobs | crontab | Daily 8am, weekly Sun 11pm, monthly, hourly backfill |
 
 ### Key namoo-ai Commands
 

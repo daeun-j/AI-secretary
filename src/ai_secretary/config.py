@@ -6,8 +6,10 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
-DEFAULT_CONFIG_PATH = Path.home() / ".ai-secretary" / "config.yaml"
-DEFAULT_PERSONAS_DIR = Path.home() / ".ai-secretary" / "personas"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "config.yaml"
+DEFAULT_PERSONAS_DIR = PROJECT_ROOT / "config" / "personas"
+DEFAULT_SECRETS_PATH = PROJECT_ROOT / ".env" / "secrets.yaml"
 
 
 class RoleConfig(BaseModel):
@@ -125,10 +127,19 @@ def load_config(path: Path | None = None) -> Config:
     if not config_path.exists():
         raise FileNotFoundError(
             f"Config not found at {config_path}. "
-            "Run 'ai-secretary init' to create one."
+            "Run 'namoo-ai init' to create one."
         )
     with open(config_path) as f:
         data = yaml.safe_load(f)
+
+    # Merge API keys from secrets file if available
+    secrets_path = DEFAULT_SECRETS_PATH
+    if secrets_path.exists():
+        with open(secrets_path) as f:
+            secrets = yaml.safe_load(f) or {}
+        if "api_keys" in secrets:
+            data.setdefault("api_keys", {}).update(secrets["api_keys"])
+
     return Config(**data)
 
 

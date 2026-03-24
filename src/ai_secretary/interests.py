@@ -15,7 +15,8 @@ from pathlib import Path
 import yaml
 
 
-INTEREST_PROFILE_PATH = Path.home() / ".ai-secretary" / "interest_profile.md"
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+INTEREST_PROFILE_PATH = _PROJECT_ROOT / "config" / "interest_profile.md"
 
 
 def _sync_profile_to_vault(vault_path: Path) -> None:
@@ -481,7 +482,7 @@ def scan_all_vault_papers(
     return papers
 
 
-READING_TRACKER_PATH = Path.home() / ".ai-secretary" / "reading_tracker.json"
+READING_TRACKER_PATH = _PROJECT_ROOT / "config" / "reading_tracker.json"
 
 
 def _load_reading_tracker() -> dict:
@@ -750,6 +751,11 @@ def generate_reading_list(
     now = datetime.now()
     week_num = now.isocalendar()[1]
 
+    # Budget: carry-over and deprioritized papers first, new papers fill remaining
+    max_papers = 15
+    n_carryover = len(tracker_result["carry_over"]) + len(tracker_result["deprioritize"])
+    new_paper_budget = max(0, max_papers - n_carryover)
+
     # Build per-project context (ALL projects, even those without keywords)
     if project_phases is None:
         project_phases = {}
@@ -783,6 +789,10 @@ def generate_reading_list(
     prompt = f"""\
 Generate a curated weekly reading list for this PhD researcher.
 
+HARD LIMIT: The TOTAL number of papers must be AT MOST {max_papers}. \
+There are {n_carryover} carry-over/deprioritized papers that MUST be included first, \
+leaving room for {new_paper_budget} NEW papers. Distribute new papers across sections wisely.
+
 INTEREST PROFILE:
 {profile if profile else "(no profile yet -- use project keywords below)"}
 
@@ -808,17 +818,21 @@ NEVER output an ArXiv URL or "Why:" line without a `- [ ]` checkbox line directl
 NEVER output any thinking, commentary, or meta-text (e.g., "Let me search...", "Now I have all papers...").
 Output ONLY the structured reading list with no preamble or conclusion.
 
+PRIORITY ORDER — include papers in this order until the {max_papers}-paper limit is reached:
+1. Carry-over papers (unchecked 1 week) — MUST include ALL of these
+2. Deprioritized papers (unchecked 2 weeks) — MUST include ALL of these
+3. NEW papers found via web search — fill remaining slots ({new_paper_budget} available)
+
 Organize the output with these EXACT sections in this order:
 
 # Projects
-For EACH project listed above (include ALL of them), create a subsection with 1-3 NEW papers:
+For EACH project listed above (include ALL of them), create a subsection.
+First include any carry-over/deprioritized papers for that project, then add new papers \
+with remaining budget:
 
 ## [Project Name] (Phase, deadline info)
-- [ ] **Paper Title** (First Author et al., Year)
-  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
-  Why: (1 sentence explaining relevance to THIS project)
 
-If there are carry-over papers from last week for this project, include them AFTER the new papers:
+If there are carry-over papers from last week for this project, include them FIRST:
 
 **↩ Carry-over (unchecked 1 week):**
 - [ ] **Paper Title** (First Author et al., Year)
@@ -829,6 +843,11 @@ If there are carry-over papers from last week for this project, include them AFT
 - [ ] **Paper Title** (First Author et al., Year)
   ArXiv: https://arxiv.org/abs/XXXX.XXXXX
   Why: (1 sentence)
+
+Then add NEW papers (if budget remains):
+- [ ] **Paper Title** (First Author et al., Year)
+  ArXiv: https://arxiv.org/abs/XXXX.XXXXX
+  Why: (1 sentence explaining relevance to THIS project)
 
 # Interests
 Based on the researcher's interest profile and personal interests, create subsections \
@@ -854,9 +873,10 @@ Papers from adjacent fields, classic landmark papers, or intellectually stimulat
   Why: (1 sentence)
 
 IMPORTANT RULES:
+- TOTAL papers MUST NOT exceed {max_papers} (carry-over + deprioritized + new combined)
 - EVERY paper MUST have a `- [ ]` checkbox line with a `**bold title**` — NO EXCEPTIONS
 - You MUST include a subsection for EVERY project listed above, even if you only find 1 paper
-- If a carry-over paper is still relevant, include it again under its project with the carry-over label
+- Carry-over and deprioritized papers MUST be included — they count toward the {max_papers} limit
 - DO NOT make up papers. Use your web search to find REAL papers with real ArXiv IDs or URLs
 - If you cannot find enough papers via search, include fewer rather than hallucinating
 - Papers in the user's TickTick reading list are handled separately — do NOT duplicate them
@@ -960,6 +980,63 @@ At the end, include:
                     continue
                 filtered_lines.append(line)
             reading_list_body = "\n".join(filtered_lines)
+
+    # Enforce hard limit of max_papers by trimming excess (last papers first)
+    all_lines = reading_list_body.splitlines()
+    paper_blocks: list[tuple[int, int, bool]] = []  # (start, end, is_carryover)
+    i = 0
+    while i < len(all_lines):
+        line = all_lines[i]
+        if "- [ ]" in line and "**" in line:
+            block_start = i
+            # Check if this paper is under a carry-over/deprioritize heading
+            is_carryover = False
+            for lookback in range(1, min(block_start + 1, 5)):
+                prev = all_lines[block_start - lookback].strip()
+                if prev.startswith("**↩") or prev.startswith("**⤵"):
+                    is_carryover = True
+                    break
+                if prev.startswith("#") or prev.startswith("- ["):
+                    break
+            j = i + 1
+            while j < len(all_lines):
+                next_line = all_lines[j].strip()
+                if (not next_line or next_line.startswith("- [ ]")
+                        or next_line.startswith("- [x]")
+                        or next_line.startswith("#")
+                        or next_line.startswith("**")):
+                    break
+                j += 1
+            paper_blocks.append((block_start, j, is_carryover))
+            i = j
+        else:
+            i += 1
+
+    if len(paper_blocks) > max_papers:
+        # Remove excess non-carryover papers from the end
+        new_papers = [(s, e) for s, e, co in paper_blocks if not co]
+        to_remove: set[tuple[int, int]] = set()
+        excess = len(paper_blocks) - max_papers
+        for start, end in reversed(new_papers):
+            if excess <= 0:
+                break
+            to_remove.add((start, end))
+            excess -= 1
+        # If still over limit, trim carryover from the end too
+        if excess > 0:
+            carryover_papers = [(s, e) for s, e, co in paper_blocks if co]
+            for start, end in reversed(carryover_papers):
+                if excess <= 0:
+                    break
+                to_remove.add((start, end))
+                excess -= 1
+        if to_remove:
+            filtered = []
+            for idx, line in enumerate(all_lines):
+                if any(s <= idx < e for s, e in to_remove):
+                    continue
+                filtered.append(line)
+            reading_list_body = "\n".join(filtered)
 
     # Build the final markdown with frontmatter
     meta = {

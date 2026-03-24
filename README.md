@@ -6,7 +6,7 @@ AI research assistant for Obsidian — paper search, idea analysis, and interact
 
 Recent additions (newest first):
 
-- **Automated Scheduling** — Reports now run automatically via macOS launchd. Daily at 8am, weekly Sunday 8pm (Mon-Sun coverage), monthly last day 8am (1st-last day). Manage with `schedule` command (`schedule on/off/status/run/logs`). Shell aliases: `day`, `week`, `month`.
+- **Automated Scheduling** — Reports now run automatically via cron. Daily at 8am, weekly Sunday 11pm (Mon-Sun coverage), monthly last day 8am (1st-last day). Manage with `schedule` command (`schedule on/off/status/run/logs`). Shell aliases: `day`, `week`, `month`.
 - **Focus Time Analytics** — Weekly and monthly reports include detailed Focus Distribution tables with daily activity bars (`███░░░`), time by project/tag/task breakdowns with hours, percentages, and visual distribution charts. Data from TickTick pomo timer via V2 API, cached locally.
 - **Revamped Weekly Report** — Focus distribution tables, restructured TickTick summary (deadline/open/completed), AI-powered Productivity Analysis, Project Insights (based on actual file changes, not paper counts), Notable Events (filtered calendar), and Advisor's Feedback.
 - **Revamped Monthly Report** — Weekly heatmap table, task summary, AI-powered Research Progress, Productivity Trends, Strategic Assessment, Advisor's Feedback, and Goals for Next Month.
@@ -19,7 +19,7 @@ Recent additions (newest first):
 - **Enhanced Daily Report** — `report daily` now includes TickTick task integration (overdue, due today, high priority) and Claude CLI-powered AI insights (prioritized action plan, warnings, suggested schedule). `--no-ai` flag to skip AI section.
 - **TickTick Bidirectional Sync** — `ticktick sync` pushes unchecked reading list items to TickTick (`--reading-list`) and marks completed vault papers as done in TickTick (`--completions`). Title-based deduplication prevents duplicates. Default `--all` runs both syncs.
 - **Reports Module** — Report generation extracted into dedicated `reports.py` with shared helpers for project data, TickTick context, vault activity, and Claude CLI integration.
-- **Interest Profile** — `profile update` scans your reading history (Annotations + Reference/Complete) and generates an evolving interest profile via Claude CLI. Incremental updates (ADD/BOOST/KEEP/DEMOTE) based on what you read, not keyword matching. Profile stored at `~/.ai-secretary/interest_profile.md` and symlinked into the vault at `Agent/interest_profile.md`.
+- **Interest Profile** — `profile update` scans your reading history (Annotations + Reference/Complete) and generates an evolving interest profile via Claude CLI. Incremental updates (ADD/BOOST/KEEP/DEMOTE) based on what you read, not keyword matching. Profile stored at `config/interest_profile.md` and synced into the vault at `Agent/interest_profile.md`.
 - **Smart Reading List** — `report reading-list` generates weekly per-project paper recommendations via Claude CLI web search. Includes TickTick reading tasks (subtask items), smart carry-over (1w keep / 2w deprioritize / 3w drop), and ArXiv ID + normalized title deduplication against 500+ vault papers. Organized by: TickTick → Projects → Interests → General/Cross-Project → Exploratory.
 - **TickTick Integration** — `ticktick setup` configures OAuth2 and `ticktick reading` shows tasks tagged "Reading" (including subtask items). Papers auto-included in weekly reading list.
 - **Papers Reference via Claude CLI** — `papers reference` now uses Claude CLI web search by default for single-pass literature surveys. Old API pipeline available via `--backend api`.
@@ -52,8 +52,8 @@ cd /path/to/AI_Secretary
 pip install -e ".[dev]"
 
 # Setup
-ai-secretary init
-# Then edit ~/.ai-secretary/config.yaml to add API keys
+namoo-ai init
+# Then edit config/config.yaml and .env/secrets.yaml for API keys
 ```
 
 ## Quick Start
@@ -101,7 +101,7 @@ See [FUNCTIONS.md](FUNCTIONS.md) for the complete command reference and workflow
 ### Automated Report Cycle (Scheduled)
 
 **Daily** (8am): `report daily` -> work -> write Reflection -> feeds into tomorrow
-**Weekly** (Sun 8pm): `report weekly` + `reading-list` + `memory update` + `profile update` -> write Reflection
+**Weekly** (Sun 11pm): `report weekly` + `reading-list` + `memory update` + `profile update` -> write Reflection
 **Monthly** (last day 8am): `report monthly` + `profile update --full`
 
 Manage with: `schedule status`, `schedule on/off [daily|weekly|monthly]`
@@ -167,7 +167,7 @@ Study/
 
 ## Configuration
 
-Configuration at `~/.ai-secretary/config.yaml` — vault path, API keys (Gemini + OpenAI), LLM roles, ArXiv settings, project keywords, interests. See `config.example.yaml` for full reference.
+Configuration at `config/config.yaml` — vault path, LLM roles, ArXiv settings, project keywords, interests. API keys stored separately in `.env/secrets.yaml` (gitignored). See `config.example.yaml` for full reference.
 
 ## Tests
 

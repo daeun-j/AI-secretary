@@ -14,6 +14,7 @@ Requires-Dist: bibtexparser>=1.4
 Requires-Dist: scholarly>=1.7
 Requires-Dist: pymupdf>=1.24
 Requires-Dist: flatlatex>=0.15
+Requires-Dist: mcp>=1.0
 Provides-Extra: dev
 Requires-Dist: pytest>=7.0; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.21; extra == "dev"

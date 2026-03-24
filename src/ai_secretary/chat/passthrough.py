@@ -39,7 +39,6 @@ def run_passthrough_mode(
     console.print()
 
     history: list[dict[str, str]] = []
-    conversation_summary: str = ""
     last_saved_index: int = 0
     session_id: str | None = None
 
@@ -60,7 +59,6 @@ def run_passthrough_mode(
 
         if stripped == "/clear":
             history.clear()
-            conversation_summary = ""
             session_id = None
             last_saved_index = 0
             console.print("  [dim]Conversation cleared.[/dim]")
@@ -73,7 +71,7 @@ def run_passthrough_mode(
                 continue
             save_path = _save_cli_history(
                 new_messages, project_path, project_name,
-                discussion_folder, conversation_summary, backend.name,
+                discussion_folder, "", backend.name,
             )
             last_saved_index = len(history)
             console.print(f"  [green]Saved to: {save_path}[/green]")
@@ -102,20 +100,9 @@ def run_passthrough_mode(
             console.print("  [dim]/exit    — quit chat[/dim]")
             continue
 
-        # Build prompt with conversation context
-        if conversation_summary:
-            full_prompt = (
-                f"[Previous conversation summary: {conversation_summary}]\n\n"
-            )
-        else:
-            full_prompt = ""
-
-        # Include recent history for context
-        for msg in history:
-            role_label = "User" if msg["role"] == "user" else "AI"
-            full_prompt += f"{role_label}: {msg['content']}\n\n"
-
-        full_prompt += f"User: {user_input}"
+        # Just send the user message. First turn gets project context
+        # via system_prompt_path. Subsequent turns use --resume for
+        # conversation memory — no need to re-send history.
 
         # Send to CLI backend
         with Progress(
@@ -125,7 +112,7 @@ def run_passthrough_mode(
             progress.add_task(f"{backend.name} thinking...", total=None)
             try:
                 resp = backend.send_message(
-                    prompt=full_prompt,
+                    prompt=user_input,
                     system_prompt_path=system_prompt_path,
                     working_dir=working_dir,
                     session_id=session_id,
@@ -141,17 +128,24 @@ def run_passthrough_mode(
         console.print(Markdown(resp.content))
         console.print()
 
-        # Track history
+        # Track history locally (for /save and activity logging only —
+        # Claude CLI manages its own conversation memory via --resume)
         history.append({"role": "user", "content": user_input})
         history.append({"role": "assistant", "content": resp.content})
 
-        # Summarize old turns if history is getting long (>10 messages = 5 turns)
-        if len(history) > 10:
-            conversation_summary, removed = _maybe_summarize(
-                history, conversation_summary, backend,
-                system_prompt_path, working_dir, console,
+        # Log activity
+        try:
+            from ai_secretary.activity import log_activity
+            log_activity(
+                source=f"cli:chat",
+                category="chat",
+                summary=f"Chat turn in {project_name}",
+                project=project_name,
+                user_input=user_input,
+                ai_response=resp.content[:300],
             )
-            last_saved_index = max(0, last_saved_index - removed)
+        except Exception:
+            pass
 
     # Cleanup temp file
     try:
@@ -161,60 +155,6 @@ def run_passthrough_mode(
 
     console.print("[dim]Session ended.[/dim]")
 
-
-def _maybe_summarize(
-    history: list[dict[str, str]],
-    conversation_summary: str,
-    backend: ChatBackend,
-    system_prompt_path: Path,
-    working_dir: Path,
-    console: Console,
-    keep_recent: int = 10,
-) -> tuple[str, int]:
-    """Summarize old turns when history grows too long."""
-    if len(history) <= keep_recent:
-        return conversation_summary, 0
-
-    num_to_remove = len(history) - keep_recent
-    # Round to pairs (user + assistant)
-    num_to_remove = (num_to_remove // 2) * 2
-    if num_to_remove <= 0:
-        return conversation_summary, 0
-
-    old_messages = history[:num_to_remove]
-    old_text = "\n".join(
-        f"{'User' if m['role'] == 'user' else 'AI'}: {m['content']}"
-        for m in old_messages
-    )
-
-    previous = (
-        f"Previous summary:\n{conversation_summary}\n\n"
-        if conversation_summary else ""
-    )
-
-    prompt = (
-        f"{previous}"
-        "Summarize this conversation concisely, preserving:\n"
-        "- Key topics and conclusions\n"
-        "- Papers, methods, or ideas mentioned (keep [[wikilinks]])\n"
-        "- Open questions\n\n"
-        f"Conversation:\n{old_text}\n\n"
-        "Write a concise summary (3-5 paragraphs). Flowing prose."
-    )
-
-    try:
-        resp = backend.send_message(
-            prompt=prompt,
-            system_prompt_path=system_prompt_path,
-            working_dir=working_dir,
-        )
-        del history[:num_to_remove]
-        turns = num_to_remove // 2
-        console.print(f"  [dim](Summarized {turns} older turns)[/dim]")
-        return resp.content, num_to_remove
-    except Exception as e:
-        console.print(f"  [dim yellow]Summary skipped: {e}[/dim yellow]")
-        return conversation_summary, 0
 
 
 def _save_cli_history(

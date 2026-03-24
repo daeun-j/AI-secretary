@@ -1,2 +1,3 @@
 [console_scripts]
 namoo-ai = ai_secretary.cli:cli
+namoo-mcp = ai_secretary.mcp_server:main

@@ -66,7 +66,7 @@ Reports run automatically via macOS launchd, or manually via shell aliases:
 | Report | Auto Schedule | Manual Alias | Coverage |
 |--------|--------------|--------------|----------|
 | Daily | Every day 8:00 AM | `day` | Today |
-| Weekly | Every Sunday 8:00 PM | `week` | Monday - Sunday |
+| Weekly | Every Sunday 11:00 PM | `week` | Monday - Sunday |
 | Monthly | Last day of month 8:00 AM | `month` | 1st - last day |
 
 **Daily cycle**: Report generates -> work during day -> write Reflection at end of day -> feeds into tomorrow
@@ -250,7 +250,7 @@ Generates a morning briefing report. **Scheduled: every day at 8:00 AM.**
 
 #### `report weekly [--no-ai]`
 
-Generates a weekly retrospective. **Scheduled: every Sunday at 8:00 PM.** Covers Monday-Sunday.
+Generates a weekly retrospective. **Scheduled: every Sunday at 11:00 PM.** Covers Monday-Sunday.
 
 **Contents**:
 - **Focus Distribution** — Detailed tables with visual bars:

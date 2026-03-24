@@ -1,299 +1,76 @@
-# AI Secretary - Project Guide
+# AI Secretary (namoo-ai)
 
-## What This Is
+Python CLI + MCP server for managing an Obsidian research vault. Searches papers,
+summarizes them, analyzes ideas, generates reports, and runs as an always-on
+Discord-connected daemon.
 
-Python CLI research assistant for a 4th-year CS PhD student. It integrates with an Obsidian vault to:
-- Search ArXiv + Google Scholar for relevant papers per project
-- Summarize papers and write Obsidian-compatible Reference pages
-- Find cross-paper connections
-- Analyze research ideas with a multi-step LLM pipeline (8-12 steps, iterative in deep mode)
-- Maintain persistent AI context per project
+## Quick Reference
 
-The user researches AI/deep learning topics: motion generation, diffusion models, active inference, 3D reassembly, violin performance, table tennis robotics, etc.
+- **Environment**: Python 3.11, conda env `ai-secretary`
+- **Install**: `pip install -e ".[dev]"`
+- **Test**: `python -m pytest tests/ -v`
+- **CLI**: `namoo-ai` | **MCP**: `namoo-mcp`
 
-## Environment
+## Namoo (AI Secretary Daemon)
 
-- **Python 3.11** via conda (`ai-secretary` environment)
-- Activate: `eval "$(/Users/sjyoo/miniforge3/bin/conda shell.bash hook)" && conda activate ai-secretary`
-- Install: `pip install -e ".[dev]"`
-- Test: `python -m pytest tests/ -v`
-- CLI entry: `ai-secretary`
+Namoo is the always-on AI research secretary. It runs as a Claude Code skill
+(`.claude/skills/namoo/`) with a Discord-connected daemon mode.
 
-## Project Structure
+- **Skill**: `.claude/skills/namoo/SKILL.md` — identity, capabilities, decision framework
+- **Supporting files**: `.claude/skills/namoo/*.md` — vault structure, MCP tools, workflows, scheduling
+- **MCP server**: `src/ai_secretary/mcp_server.py` — vault operations as tools
+- **Config**: `config/config.yaml` (tracked) + `.env/secrets.yaml` (gitignored)
+- **Personas**: `config/personas/` — LLM role prompts
+- **Start daemon**: `.claude/skills/namoo/start.sh`
+- **Full docs**: `Doc/namoo.md`
+
+## Documentation (Doc/)
+
+| File | What's in it |
+|------|-------------|
+| `Doc/architecture.md` | System architecture, module map, design patterns |
+| `Doc/api-reference.md` | All functions/classes by module with signatures |
+| `Doc/cli-reference.md` | Every CLI command with options |
+| `Doc/mcp-tools.md` | All 18 MCP server tools with args |
+| `Doc/vault-structure.md` | Obsidian vault layout, frontmatter formats |
+| `Doc/namoo.md` | Namoo secretary: architecture, skill structure, Discord workflows, scheduling, config |
+
+## Project Structure (overview)
 
 ```
 src/ai_secretary/
-  cli.py              # Click CLI - all commands wired here
-  config.py           # Pydantic config (loads ~/.ai-secretary/config.yaml)
-  vault/
-    models.py          # Data models: Project, PaperResult, Annotation, IdeaAnalysis, ConnectionResult, ProjectDeadline
-    reader.py          # Parse Obsidian vault: projects, annotations, bibliography
-    writer.py          # Write Obsidian markdown: Reference pages, ArXiv Digest, Analysis
-  llm/
-    base.py            # Abstract LLM interface (BaseLLM, LLMResponse)
-    gemini.py          # google-genai SDK client
-    openai_client.py   # OpenAI SDK client
-    router.py          # Role-based routing + usage tracking
-  arxiv/
-    search.py          # ArXiv API search, query building, relevance scoring, chat search
-  scholar/
-    search.py          # Google Scholar search via scholarly
-  analysis/
-    prompts.py         # All LLM prompt templates (multi-step analysis prompts)
-    summarizer.py      # Paper summarization
-    connections.py     # Cross-paper connection finder
-    idea_analyzer.py   # Multi-step idea analysis pipeline (8-12 steps)
-  memory/
-    context.py         # Per-project persistent AI context
-  reports.py             # Report generation: daily, weekly, monthly (TickTick + Claude CLI AI insights)
-  ticktick.py            # TickTick API: OAuth2, task CRUD, reading list sync, bidirectional sync
-tests/
-  conftest.py
-  test_vault_reader.py
-  test_arxiv.py
+  cli.py, config.py, mcp_server.py, reports.py, ticktick.py, interests.py, calendar.py
+  vault/   — models.py, reader.py, writer.py, obsidian_cli.py
+  llm/     — base.py, router.py, gemini.py, openai_client.py, ollama_client.py
+  arxiv/   — search.py
+  scholar/ — search.py
+  analysis/— prompts.py, summarizer.py, connections.py, idea_analyzer.py, questions.py
+  memory/  — context.py
+  chat/    — backend.py, context.py, passthrough.py, evaluate.py
+
+.claude/skills/namoo/  — Namoo skill (SKILL.md + supporting docs + mcp.json + start.sh)
+config/                — Project config, personas, interest profile, reading tracker
+.env/                  — Secrets, TickTick tokens, cache, logs (gitignored)
 ```
 
-## Key Architecture Decisions
-
-### Role-Based LLM Routing
-6 roles, each with provider/model/persona/temperature in config:
-- `searcher` (Gemini Flash) - paper relevance scoring
-- `summarizer` (Gemini Flash) - paper summarization
-- `connector` (GPT-4o-mini) - cross-paper connections
-- `thinker` (Gemini Pro) - deep mathematical analysis
-- `evaluator` (GPT-4o-mini) - novelty assessment, experiment design
-- `context_builder` (Gemini Flash) - project context summaries (Note: AI_Context generation now uses `thinker` role for higher quality)
-
-Personas are `.md` files in `~/.ai-secretary/personas/`.
-
-### Search Strategy
-- `main_keywords`: each generates an independent ArXiv query (core scope)
-- `extra_keywords`: all ORed into one additional query (broadens search)
-- Google Scholar as optional second source (`search_sources` in config)
-- Papers scored for relevance by LLM; only relevance >= 5 get summarized/saved
-
-### Multi-Step Idea Analysis Pipeline
-8 LLM calls in standard mode (up to 12 in deep mode), each using the best-fit role:
-1. **Context synthesis** (context_builder) - project state + ArXiv digests + previous analysis
-2. **Problem formulation** (thinker) - math framework, objectives, algorithms
-3. **Adversarial critique** (evaluator) - find logical gaps, missing baselines, weak claims
-4. **Refined formulation** (thinker) - address all critique points
-5. **Novelty assessment** (evaluator) - critical review against literature
-6. **Novelty pivot** (thinker) - conditional: only if novelty rated Low/Moderate
-7. **Experiment design** (evaluator) - feasibility, baselines, metrics
-8. **Suggestions** (thinker) - improve novelty, method, scope; next steps
-
-**Deep mode** (`--deep`) adds iterative evidence-backed verification after step 4:
-- **4b. Evidence gathering** (evaluator) - vault search via qmd + smart triage (vault-only vs ArXiv) + conditional ArXiv search with full PDF download
-- **4c. Verification** (evaluator) - 5-criterion rubric (math rigor, novelty, feasibility, evidence support, gap coverage). Verdict: PASS/REVISE
-- **4d. Round 2 formulation** (thinker) - conditional on REVISE: re-formulate with evidence + feedback
-- **4e. Round 2 verification** (evaluator) - conditional on REVISE: light re-check
-
-Steps 5-8 use the improved formulation + evidence dossier as extra context.
-
-The analyzer reads:
-- `1. AI_Context.md` - comprehensive project summary (generated by `thinker` from full Idea + Progression)
-- `2. Project Tracker.md` - researcher's current state (with wikilinks resolved)
-- `3. Reference.md` - full content, no wikilink resolution
-- `4. Questions.md` - open research questions
-- `ArXiv_Digest/*.md` - last 5 digest files with paper summaries
-- `Annotations/` - via qmd semantic search (fallback: keyword matching)
-- Previous `AI_Analysis/*.md` for evolution tracking
-
-### Obsidian Output Format
-- YAML frontmatter (date, type, project, tags)
-- `[[wikilinks]]` for cross-referencing papers
-- Callouts: `> [!note]`, `> [!info]`, `> [!idea]`
-- LaTeX math: `$inline$` and `$$block$$`
-
-### AI Context Generation (`memory update`)
-- Reads **full** `0. Idea.md` and `Progression/` folder (no truncation) as priority files
-- Other project files included with 1500 char limit each, 15000 char total budget
-- Uses `thinker` role (Gemini Pro) for high-quality summarization
-- Output: ~1500 words covering goals, methods, status, open questions, related work, progression
-- `1. AI_Context.md` is the primary context source for both `chat` and `analyze`
-
-### Chat Context
-- **1. AI_Context.md** - comprehensive project summary (full content)
-- **2. Project Tracker.md** - researcher's current state (with wikilinks resolved)
-- **3. Reference.md** - full content, no wikilink resolution
-- **ArXiv_Digest/*.md** - last 5 digest files with paper summaries
-- **4. Questions.md** - open research questions
-- AI can use `<<LOOKUP: Paper Name>>` to load papers from Reference/ or Annotations/ on demand
-- AI can use `<<SEARCH: query>>` to search vault via qmd semantic search
-- AI can use `<<ARXIV: query>>` to search ArXiv live for papers not in the vault (top 5, relevance-sorted, 3-year window, no LLM scoring)
-- `/add` command loads full content (no truncation) from URLs or vault files
-
-### Report System (`reports.py`)
-Report generation is centralized in `reports.py` with shared helpers:
-- `_gather_project_data()` — collects project status, deadlines, paper counts, phase info
-- TickTick context helpers — load overdue/due-today/completed tasks from TickTick API
-- Vault activity helpers — count papers completed, analyses run, digests generated in a time window
-- Claude CLI integration — all three report types (daily, weekly, monthly) optionally generate an AI insights section by invoking Claude CLI with report data as context. The `--no-ai` flag skips this step.
-
-**Daily report** includes TickTick tasks (overdue, due today, high priority), AI-powered "Today's Priority" (single focus), "Suggested Tasks" (3-5 concrete checkbox tasks), and "Warnings" (urgent items). Yesterday's reflection is included as context for AI insights. Ends with a `## Reflection` section for manual journaling.
-**Weekly report** includes retrospective (completed tasks, vault activity), project status, reading progress, TickTick summary, calendar lookahead, and AI highlights including "Next Week's Plan" (5-7 concrete checkbox tasks tied to projects). Daily reflections from the week are included as AI insights context. Ends with a `## Reflection` section for manual journaling.
-**Monthly report** includes research velocity metrics, per-project progress, 30-day TickTick summary, monthly reading digest, AI strategic recommendations, and auto-generated goals.
-
-### Reflection System
-Daily and weekly reports include a `## Reflection` section at the end for manual journaling. Reflections feed into subsequent AI insights:
-- **Daily**: Yesterday's reflection → today's AI task suggestions and priorities
-- **Weekly**: All daily reflections from the week → weekly retrospective and next-week planning
-
-### TickTick Bidirectional Sync
-The `ticktick.py` module supports both read and write operations:
-- **Read**: `get_reading_tasks()`, `get_all_tasks()`, `get_tasks_due_today()`, `get_overdue_tasks()`, `get_completed_tasks()`
-- **Write**: `create_task()`, `complete_task()`, `delete_task()`
-- **Sync**: `sync_reading_list_to_ticktick()` parses the latest reading list markdown and creates TickTick tasks for unchecked items. Title-based deduplication via `find_task_by_title()` prevents duplicates.
-- **Search**: `find_task_by_title()`, `search_tasks_local()` for local task matching
-
-The `ticktick sync` CLI command orchestrates bidirectional sync:
-1. `--reading-list`: Vault reading list items → new TickTick tasks (tagged "Reading")
-2. `--completions`: Completed vault papers → TickTick task completions
-3. `--all` (default): Runs both directions
-4. `--from-ticktick`: Completed TickTick Reading tasks → check off vault reading list items
-
-### Paper Summary Format
-3 bullet points per paper:
-- **What**: Core contribution (1 sentence)
-- **How**: Key method/architecture (1 sentence)
-- **Relevance**: Connection to researcher's project (1 sentence)
-
-### ArXiv Digest Format
-- **Highly Relevant** (>=7/10): Title as `[[wikilink]]`, relevance score, bullet-point summary
-- **Connections**: Papers linked via `[[wikilinks]]`, description and confidence as indented bullets
-- **Related Papers** (5-6/10): Title as `[[wikilink]]`, relevance score, bullet-point summary
-
-### CLI Chat Backends
-Three backends available for `chat` and `idea develop`:
-- `gemini` (default) — Gemini CLI; subscription-based, no per-token cost; passthrough mode with project context injected via system prompt
-- `claude` — Claude CLI; same passthrough approach
-- `api` — Original API mode; uses role-based LLM routing with `<<LOOKUP>>`/`<<SEARCH>>`/`<<ARXIV>>` tags
-
-Passthrough mode: the CLI subprocess runs interactively; project context is injected as a system prompt. The CLI's built-in web search, file reading, and code execution tools replace the manual tag system used in `api` mode.
-
-Evaluate mode (`--evaluate`): primary backend answers in `-p` (print/non-interactive) mode, secondary backend critiques the answer, both shown side by side. Configure with `chat.evaluate_primary` and `chat.evaluate_secondary` in config.
-
-Config keys (`chat:` section in config.yaml):
-- `chat.default_backend` — default backend for chat and idea develop (default: `gemini`)
-- `chat.evaluate_primary` — backend that answers in evaluate mode (default: `gemini`)
-- `chat.evaluate_secondary` — backend that critiques in evaluate mode (default: `claude`)
-
-### Relevance Scoring
-- LLM-based (searcher role / Gemini Flash)
-- Each paper scored 0-10 against project context (name, keywords, ideas)
-- Papers < 5 filtered out; >= 7 are "Highly Relevant"
-
-## Config
-
-User config at `~/.ai-secretary/config.yaml`. Key sections:
-- `vault_path`: Obsidian vault location
-- `api_keys`: gemini, openai (also reads env vars)
-- `roles`: per-role provider/model/persona/temperature
-- `arxiv`: categories, search_window_days, max_results_per_project, relevance_threshold, search_sources
-- `projects`: per-project main_keywords, extra_keywords, categories
-- `interests`: personal interest topics (output under `Project/idea/<interest>/`)
-- `output`: folder names for digest, analysis, context
-- `schedule`: cron-like scheduling (not yet implemented)
-
-## CLI Commands
-
-```bash
-ai-secretary init                                    # Interactive setup
-ai-secretary config show                             # Show config
-ai-secretary config sync                             # Auto-discover vault projects → config
-
-ai-secretary profile update [--full]                 # Update interest profile (--full for first time)
-ai-secretary profile show                            # Show current interest profile
-
-ai-secretary report daily [--no-ai]                   # Daily report (deadlines, TickTick tasks, AI insights)
-ai-secretary report weekly [--no-ai]                  # Weekly retrospective (completed tasks, vault activity, AI insights)
-ai-secretary report monthly [--no-ai]                 # Monthly progress (velocity metrics, strategic recommendations)
-ai-secretary report reading-list                     # Weekly curated reading list via Claude CLI web search
-
-ai-secretary ticktick setup                          # TickTick OAuth2 setup
-ai-secretary ticktick reading                        # Show TickTick tasks tagged "Reading"
-ai-secretary ticktick sync                           # Bidirectional sync: reading list ↔ TickTick (default: --all)
-ai-secretary ticktick sync --reading-list            # Push unchecked reading items → TickTick tasks
-ai-secretary ticktick sync --completions             # Detect completed vault papers → complete TickTick tasks
-ai-secretary ticktick sync --from-ticktick           # Sync completed TickTick tasks → vault reading list
-
-ai-secretary papers search                           # Search all projects (deprecated: use report reading-list)
-ai-secretary papers search -p "Project Name"         # Search one project (deprecated)
-ai-secretary papers interests                        # Search personal interests (deprecated)
-ai-secretary papers reference -p "Project" [--backend claude|api]  # Deep literature search
-
-ai-secretary analyze                                 # Analyze all projects (8-step pipeline)
-ai-secretary analyze -p "Project Name"               # Analyze one project
-ai-secretary analyze --deep                          # Deep mode (iterative, up to 12 steps)
-
-ai-secretary chat -p "Project Name"                  # Interactive discussion with context
-ai-secretary chat -p "Project Name" --role evaluator  # Use specific LLM role
-ai-secretary chat -p "Project Name" --backend gemini  # Gemini CLI (default)
-ai-secretary chat -p "Project Name" --backend claude  # Claude CLI
-ai-secretary chat -p "Project Name" --backend api     # API mode (original)
-ai-secretary chat -p "Project Name" --evaluate        # Dual-AI evaluate mode
-ai-secretary chat -p "Project Name" --evaluate --deep # Deep + evaluate
-
-ai-secretary dashboard                               # Project overview dashboard
-
-ai-secretary memory show                             # Show AI context
-ai-secretary memory update                           # Refresh context from vault
-
-ai-secretary idea list                               # List all ideas
-ai-secretary idea new "name"                         # Create new idea note
-ai-secretary idea develop "name"                     # Adversarial chat to develop idea
-ai-secretary idea promote "name" -n "Project"        # Promote with full automation
-ai-secretary idea promote "name" -n "P" --no-search  # Skip paper search
-ai-secretary idea promote "name" -n "P" --no-auto    # Skip all automation
-```
-
-## User's Obsidian Vault Structure
-
-```
-Study/
-  Project/
-    <ProjectName>/
-      0. Idea.md           # Research ideas, bullet points
-      1. AI_Context.md     # Persistent AI context
-      2. Project Tracker.md # Researcher-maintained project status (supports deadline frontmatter: target_conference, deadline, deadline_type, notification_date)
-      3. Reference.md      # Organized paper list with [[wikilinks]] and notes
-      4. Questions.md      # Tracked research questions
-      5. TODO.md           # Task tracking
-      Progression/         # Daily progression notes (folder)
-      Info/                # Other files (experiments, misc)
-      Reference/           # AI-generated paper summary pages
-      ArXiv_Digest/        # Weekly digest files (YYYY-MM-DD.md)
-      AI_Analysis/         # Analysis output (YYYY-MM-DD.md)
-      AI_Discussion/       # Saved chat discussions
-    idea/                  # Personal interests output folder
-      <InterestName>/
-  1. Report/
-    1.Daily/               # Daily morning briefings (YYYY-MM-DD.md)
-    2.Weekly/              # Weekly retrospectives (YYYY-WNN.md)
-    3.Monthly/             # Monthly progress reports (YYYY-MM.md)
-    Reading_List/          # Weekly curated reading lists (YYYY-WNN.md)
-  Annotations/
-    <TopicFolder>/         # e.g., Motion/, Diffusion/, 3D CV/
-      <PaperName>.md       # Paper annotations with frontmatter
-  Zotero.bib               # Bibliography for deduplication
-```
-
-## Important Conventions
+## Key Conventions
 
 - Uses `google-genai` SDK (NOT deprecated `google-generativeai`)
-- Build backend: `setuptools.build_meta`
 - All files use `from __future__ import annotations`
-- Data models are plain `@dataclass`, config models use Pydantic `BaseModel`
-- ArXiv queries must be sanitized (`_sanitize_query()`) — LaTeX/markdown breaks the API
-- Per-query try/except in search to handle API errors gracefully
-- Paper tags are extracted from title keywords (not ArXiv categories like cs.CV)
-- `PaperResult.source` field: `"arxiv"` or `"scholar"`
-- When adding or modifying CLI commands/features, always update `FUNCTIONS.md` (detailed reference), `README.md` (What's New + workflow summaries), and `CLAUDE.md` (CLI Commands section + any architecture changes)
+- Data models: plain `@dataclass` | Config: Pydantic `BaseModel`
+- Obsidian output: YAML frontmatter, `[[wikilinks]]`, callouts, LaTeX math
+- ArXiv queries sanitized via `_sanitize_query()` — LaTeX breaks the API
+- Paper tags extracted from title keywords (not ArXiv categories)
+- `PaperResult.source`: `"arxiv"` or `"scholar"`
+- Role-based LLM routing: 6 roles (searcher, summarizer, connector, thinker, evaluator, context_builder)
+- Config: `config/config.yaml` (tracked) + `.env/secrets.yaml` (gitignored, merged at load)
+- Personas: `config/personas/` (6 role .md files, referenced by filename in config.yaml)
 
-## Known Issues / Future Work
+## When Modifying
 
-- Google Scholar (`scholarly`) can be rate-limited; fails gracefully
-- Scheduling (launchd plist) not yet implemented
-- No Zotero auto-add integration yet
-- Cross-project analysis in `analyze` is project-by-project (no cross-project connections yet)
+- CLI commands/features → update `Doc/cli-reference.md` and `README.md`
+- MCP tools → update `Doc/mcp-tools.md`
+- Architecture changes → update `Doc/architecture.md`
+- Vault format changes → update `Doc/vault-structure.md`
+- Namoo skill/daemon → update `Doc/namoo.md` and `.claude/skills/namoo/`
+- Config paths → update `config.py` (PROJECT_ROOT-based paths)

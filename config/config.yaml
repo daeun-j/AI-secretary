@@ -1,0 +1,177 @@
+vault_path: /home/yoo/obsidian/Study
+roles:
+  searcher:
+    provider: ollama
+    model: qwen3:latest
+    persona: searcher.md
+    temperature: 0.1
+  summarizer:
+    provider: ollama
+    model: qwen3:latest
+    persona: summarizer.md
+    temperature: 0.3
+  connector:
+    provider: ollama
+    model: qwen3:latest
+    persona: connector.md
+    temperature: 0.4
+  thinker:
+    provider: gemini
+    model: gemini-3.1-pro-preview
+    persona: thinker.md
+    temperature: 0.5
+  evaluator:
+    provider: gemini
+    model: gemini-3.1-pro-preview
+    persona: evaluator.md
+    temperature: 0.3
+  context_builder:
+    provider: ollama
+    model: qwen3:latest
+    persona: context_builder.md
+    temperature: 0.3
+arxiv:
+  default_categories:
+  - cs.CV
+  - cs.AI
+  - cs.LG
+  - cs.SD
+  - cs.RO
+  search_window_days: 7
+  max_results_per_project: 20
+  relevance_threshold: 6
+  search_sources:
+  - arxiv
+  - scholar
+projects:
+  Editable Dance Motion Generation:
+    main_keywords:
+    - dance motion generation
+    - energy-based diffusion models
+    - controllable motion synthesis
+    - multimodal motion generation
+    - human motion generation
+    - human motion editing
+    extra_keywords:
+    - diffusion editing
+    - choreography generation
+    - text-to-motion
+    - conditional motion synthesis
+    categories:
+    - cs.CV
+    - cs.AI
+    - cs.SD
+  Violin:
+    main_keywords:
+    - violin motion
+    - instrument performance
+    - music education
+    - education
+    - human motion estimation
+    - human motion tracking
+    extra_keywords:
+    - bowing motion
+    - music motion capture
+    - string instrument
+    - human motion capture
+    - human motion analysis
+    - human motion understanding
+    - human motion generation
+    - human motion editing
+    - human motion synthesis
+    - human motion control
+    - human motion prediction
+    categories:
+    - cs.CV
+    - cs.SD
+    - cs.AI
+  Pottery:
+    main_keywords:
+    - 3D reassembly
+    - fragment assembly
+    extra_keywords:
+    - shape reconstruction
+    - reinforcement learning
+    - fracture matching
+    categories:
+    - cs.CV
+    - cs.AI
+    - cs.RO
+  Table Tennis:
+    main_keywords:
+    - table tennis
+    - robot table tennis
+    extra_keywords:
+    - ping pong
+    - racket motion
+    - robot sports
+    categories:
+    - cs.RO
+    - cs.CV
+    - cs.AI
+  DirectReassembly:
+    main_keywords:
+    - 3D reassembly
+    - object reassembly
+    - fragment assembly
+    - cultural heritage
+    extra_keywords:
+    - point cloud registration
+    - pairwise matching
+    - fracture matching
+    - cultural heritage preservation
+    - 3D reconstruction
+    categories:
+    - cs.CV
+    - cs.AI
+    - cs.RO
+interests:
+  Active Inference:
+    main_keywords:
+    - active inference
+    - free energy principle
+    extra_keywords:
+    - energy-based models
+    - predictive coding
+    - embodied cognition
+    - intrinsic motivation
+    - artificial consciousness
+    - self-modeling
+    - self-awareness
+    categories:
+    - cs.AI
+    - cs.RO
+    - cs.LG
+  Energy-Based Generative Models:
+    main_keywords:
+    - energy-based models
+    extra_keywords:
+    - score-based models
+    - generative models
+    - diffusion models
+    - Hopfield network
+    - active inference
+    - free energy principle
+    - stochastic differential equation
+    categories:
+    - cs.LG
+    - cs.AI
+    - cs.CV
+  Machine Consciousness:
+    main_keywords:
+    - machine consciousness
+    - artificial consciousness
+    extra_keywords:
+    - global workspace theory
+    - self-modeling
+    - artificial self-awareness
+    categories:
+    - cs.AI
+    - cs.LG
+output:
+  arxiv_digest_folder: ArXiv_Digest
+  analysis_folder: AI_Analysis
+  context_file: 1. AI_Context.md
+schedule:
+  papers_search: monday 09:00
+  idea_analysis: null

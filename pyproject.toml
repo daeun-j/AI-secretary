@@ -19,6 +19,7 @@ dependencies = [
     "scholarly>=1.7",
     "pymupdf>=1.24",
     "flatlatex>=0.15",
+    "mcp>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +30,7 @@ dev = [
 
 [project.scripts]
 namoo-ai = "ai_secretary.cli:cli"
+namoo-mcp = "ai_secretary.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

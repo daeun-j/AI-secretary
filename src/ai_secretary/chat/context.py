@@ -68,7 +68,7 @@ def prepare_context_file(
 
     Args:
         system_prompt: The formatted system prompt (with project context already filled in).
-        persona_text: The persona markdown from ~/.ai-secretary/personas/.
+        persona_text: The persona markdown from config/personas/.
         vault_path: Absolute path to the Obsidian vault.
         project_name: Current project name.
         digest_folder: Name of the ArXiv digest folder.

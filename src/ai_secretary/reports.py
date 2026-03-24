@@ -53,7 +53,28 @@ def _count_paper_statuses(ref_dir: Path) -> dict[str, int]:
         "Reading": 0,
         "Complete": 0,
         "Skipped": 0,
+        "Referenced": 0,
     }
+    # Count wikilink references from Reference.md files at parent level
+    # (e.g., "3. Reference.md" with [[paper]] links)
+    parent = ref_dir.parent
+    if parent.exists():
+        import re
+        wikilink_re = re.compile(r"\[\[([^\]|]+)")
+        for f in parent.glob("*Reference*.md"):
+            if f.is_file():
+                try:
+                    text = f.read_text(encoding="utf-8")
+                    # Skip frontmatter
+                    body = text
+                    if text.startswith("---"):
+                        end = text.find("---", 3)
+                        if end != -1:
+                            body = text[end + 3:]
+                    counts["Referenced"] += len(wikilink_re.findall(body))
+                except OSError:
+                    continue
+
     if not ref_dir.exists():
         return counts
 
@@ -116,7 +137,7 @@ def gather_project_data(reader, cfg) -> list[dict]:
         if rl_files:
             try:
                 rl_mtime = datetime.fromtimestamp(os.path.getmtime(rl_files[0]))
-                last_reading_list_days = (now - rl_mtime).days
+                last_reading_list_days = (now.date() - rl_mtime.date()).days
             except OSError:
                 pass
 
@@ -137,6 +158,7 @@ def gather_project_data(reader, cfg) -> list[dict]:
                     "Reading": 0,
                     "Complete": 0,
                     "Skipped": 0,
+                    "Referenced": 0,
                 },
                 "last_reading_list_days": None,
                 "last_analysis_days": None,
@@ -162,7 +184,7 @@ def gather_project_data(reader, cfg) -> list[dict]:
                     last_analysis_dt = datetime.fromisoformat(
                         state["last_analysis"],
                     )
-                    last_analysis_days = (now - last_analysis_dt).days
+                    last_analysis_days = (now.date() - last_analysis_dt.date()).days
             except (OSError, json.JSONDecodeError, ValueError):
                 pass
 
@@ -591,7 +613,8 @@ def _generate_ai_insights(
                 "overdue TickTick tasks, papers to read, "
                 "stale AI context, and any issues mentioned in reflections.\n\n"
                 "### Warnings\n"
-                "Urgent issues that need immediate attention (approaching deadlines, overdue tasks).\n\n"
+                "Urgent issues that need immediate attention (approaching deadlines, overdue tasks). "
+                "Only flag missing reflections if the PREVIOUS REFLECTIONS section in the data is actually empty.\n\n"
                 f"DATA:\n{context_text}"
             ),
             "weekly": (
@@ -825,23 +848,19 @@ def _build_project_priorities_section(projects_data: list[dict]) -> list[str]:
                 conf_str += ")"
             lines.append(f"- Target: {conf_str}")
 
-        # Papers line
+        # Papers line — show total and only actionable breakdowns
         pc = d["paper_counts"]
         total_papers = sum(pc.values())
         if total_papers == 0:
             lines.append("- Papers: 0")
         else:
-            parts = []
-            if pc["AI-Summarized"] > 0:
-                parts.append(f"{pc['AI-Summarized']} summarized")
+            parts = [f"{total_papers} total"]
             if pc["to read"] > 0:
                 parts.append(f"{pc['to read']} to read")
             if pc["Reading"] > 0:
                 parts.append(f"{pc['Reading']} reading")
             if pc["Complete"] > 0:
                 parts.append(f"{pc['Complete']} complete")
-            if pc["Skipped"] > 0:
-                parts.append(f"{pc['Skipped']} skipped")
             lines.append(f"- Papers: {', '.join(parts)}")
 
         # Recent activity line
@@ -875,21 +894,35 @@ def _build_project_priorities_section(projects_data: list[dict]) -> list[str]:
 
 
 def _build_papers_overview_table(projects_data: list[dict]) -> list[str]:
-    """Build the Papers Overview markdown table."""
+    """Build the Papers Overview markdown table.
+
+    Only shown when there are actionable items (to read, reading).
+    Shows total count and actionable columns only.
+    """
+    # Check if any project has actionable paper items
+    has_actionable = any(
+        not d.get("error")
+        and (d["paper_counts"]["to read"] > 0 or d["paper_counts"]["Reading"] > 0)
+        for d in projects_data
+    )
+    if not has_actionable:
+        return []
+
     lines = [
         "## Papers Overview",
-        "| Project | AI-Summarized | To Read | Reading | Complete | Skipped |",
-        "|---------|--------------|---------|---------|----------|---------|",
+        "| Project | Total | To Read | Reading | Complete |",
+        "|---------|-------|---------|---------|----------|",
     ]
     for d in projects_data:
         if d.get("error"):
-            lines.append(f"| {d['name']} | -- | -- | -- | -- | -- |")
+            lines.append(f"| {d['name']} | -- | -- | -- | -- |")
             continue
         pc = d["paper_counts"]
+        total = sum(pc.values())
         short_name = d["name"][:20] + ("..." if len(d["name"]) > 20 else "")
         lines.append(
-            f"| {short_name} | {pc['AI-Summarized']} | {pc['to read']} | "
-            f"{pc['Reading']} | {pc['Complete']} | {pc['Skipped']} |",
+            f"| {short_name} | {total} | {pc['to read']} | "
+            f"{pc['Reading']} | {pc['Complete']} |",
         )
     lines.append("")
     return lines
@@ -1102,8 +1135,9 @@ def _build_context_for_ai(
         if d["deadline_days"] is not None:
             line += f", deadline={d['deadline_days']}d ({d['target']})"
         pc = d["paper_counts"]
+        total_papers = sum(pc.values())
         line += (
-            f", papers(summarized={pc['AI-Summarized']}, "
+            f", papers(total={total_papers}, "
             f"to_read={pc['to read']}, reading={pc['Reading']}, "
             f"complete={pc['Complete']})"
         )
@@ -1787,8 +1821,9 @@ def generate_daily_report(
         )
         if cal_available():
             cal_events = get_todays_events()
-    except Exception:
-        pass
+    except Exception as exc:
+        import sys
+        print(f"Warning: Could not fetch calendar events: {exc}", file=sys.stderr)
 
     reading_lines, unchecked_items = _build_reading_section(vault_path)
 
@@ -2044,7 +2079,21 @@ def generate_weekly_report(
             lines.append(f"- [ ] {action}")
         lines.append("")
 
-    # 5. Reflection
+    # 5. Behavioral Insights (from activity logs, uses local LLM)
+    if not no_ai:
+        try:
+            from ai_secretary.analysis.activity_insights import generate_weekly_insights
+            behavior_text = generate_weekly_insights(
+                cfg, end_date=now.strftime("%Y-%m-%d"),
+            )
+            if behavior_text:
+                lines.append("## Behavioral Insights")
+                lines.append(behavior_text)
+                lines.append("")
+        except Exception:
+            pass
+
+    # 6. Reflection
     lines.append("## Reflection")
     lines.append("> Write your end-of-week reflection here. This will be used as context for next week's report.")
     lines.append("")
@@ -2419,7 +2468,21 @@ def generate_monthly_report(
                 lines.append(f"- [ ] {goal}")
             lines.append("")
 
-    # 5. Reflection
+    # 5. Research Growth (from activity logs, uses local LLM)
+    if not no_ai:
+        try:
+            from ai_secretary.analysis.activity_insights import generate_monthly_insights
+            growth_text = generate_monthly_insights(
+                cfg, end_date=now.strftime("%Y-%m-%d"),
+            )
+            if growth_text:
+                lines.append("## Research Growth")
+                lines.append(growth_text)
+                lines.append("")
+        except Exception:
+            pass
+
+    # 6. Reflection
     lines.append("## Reflection")
     lines.append("> Write your end-of-month reflection here.")
     lines.append("")
@@ -2500,10 +2563,10 @@ def _scan_monthly_reading(vault_path: Path, now: datetime) -> dict:
         try:
             content = f.read_text(encoding="utf-8")
             for line in content.splitlines():
-                if "- [x]" in line and "**" in line:
+                if "- [x]" in line:
                     checked += 1
                     total_items += 1
-                elif "- [ ]" in line and "**" in line:
+                elif "- [ ]" in line:
                     unchecked += 1
                     total_items += 1
         except OSError:

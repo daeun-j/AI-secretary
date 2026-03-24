@@ -83,9 +83,7 @@ class PaperResult:
     def filename_stem(self) -> str:
         year = self.published.strftime("%Y")
         safe_title = self.title.replace(":", "").replace("/", "").replace("\\", "")
-        words = safe_title.split()[:5]
-        short = "_".join(words)
-        return f"{year}_{short}_{self.author_last_name}"
+        return f"{year}_{safe_title}"
 
 
 @dataclass

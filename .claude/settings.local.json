@@ -21,7 +21,31 @@
       "Bash(bash /home/yoo/.ai-secretary/scripts/schedule.sh on)",
       "Bash(bash /home/yoo/.ai-secretary/scripts/schedule.sh status)",
       "Bash(crontab -l)",
-      "Bash(gh api:*)"
+      "Bash(gh api:*)",
+      "mcp__plugin_discord_discord__reply",
+      "Bash(ls /home/yoo/project/AI-secretary/*.md)",
+      "Bash(snap list:*)",
+      "Bash(dpkg -l google-cloud-cli)",
+      "Bash(curl -s https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-linux-x86_64.tar.gz -o /tmp/gcloud-sdk.tar.gz)",
+      "Bash(tar -xzf /tmp/gcloud-sdk.tar.gz -C /home/yoo/)",
+      "Bash(/home/yoo/google-cloud-sdk/install.sh --quiet --path-update true)",
+      "Bash(source /home/yoo/google-cloud-sdk/path.zsh.inc)",
+      "Bash(gcloud --version)",
+      "Read(//home/yoo/.ai-secretary/focus_cache/**)",
+      "Read(//home/yoo/.ai-secretary/logs/**)",
+      "Bash(chmod:*)",
+      "Bash(cp ~/.ai-secretary/interest_profile.md config/interest_profile.md)",
+      "Bash(cp ~/.ai-secretary/reading_tracker.json config/reading_tracker.json)",
+      "Bash(cp /home/yoo/obsidian/Study/Agent/Personas/*.md config/personas/)",
+      "Bash(cp ~/.ai-secretary/ticktick.json .env/ticktick.json)",
+      "Bash(cp ~/.ai-secretary/ticktick_v2_session.json .env/ticktick_v2_session.json)",
+      "Bash(cp ~/.ai-secretary/coordinator.md Archive/coordinator.md)",
+      "Bash(cp .omc/plans/ai-secretary-coordinator.md Archive/ai-secretary-coordinator-plan.md)",
+      "Bash(cp ~/.ai-secretary/scripts/daily.sh Archive/old-scripts/)",
+      "Bash(cp ~/.ai-secretary/scripts/weekly.sh Archive/old-scripts/)",
+      "Bash(cp ~/.ai-secretary/scripts/monthly.sh Archive/old-scripts/)",
+      "Bash(gws calendar:*)",
+      "Bash(conda run:*)"
     ]
   }
 }

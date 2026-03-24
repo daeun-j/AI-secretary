@@ -1,10 +1,12 @@
 README.md
 pyproject.toml
 src/ai_secretary/__init__.py
+src/ai_secretary/activity.py
 src/ai_secretary/calendar.py
 src/ai_secretary/cli.py
 src/ai_secretary/config.py
 src/ai_secretary/interests.py
+src/ai_secretary/mcp_server.py
 src/ai_secretary/reports.py
 src/ai_secretary/ticktick.py
 src/ai_secretary.egg-info/PKG-INFO
@@ -14,6 +16,7 @@ src/ai_secretary.egg-info/entry_points.txt
 src/ai_secretary.egg-info/requires.txt
 src/ai_secretary.egg-info/top_level.txt
 src/ai_secretary/analysis/__init__.py
+src/ai_secretary/analysis/activity_insights.py
 src/ai_secretary/analysis/connections.py
 src/ai_secretary/analysis/idea_analyzer.py
 src/ai_secretary/analysis/prompts.py
@@ -29,6 +32,7 @@ src/ai_secretary/chat/passthrough.py
 src/ai_secretary/llm/__init__.py
 src/ai_secretary/llm/base.py
 src/ai_secretary/llm/gemini.py
+src/ai_secretary/llm/ollama_client.py
 src/ai_secretary/llm/openai_client.py
 src/ai_secretary/llm/router.py
 src/ai_secretary/memory/__init__.py

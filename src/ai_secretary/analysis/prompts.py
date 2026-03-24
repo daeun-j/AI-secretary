@@ -1,7 +1,7 @@
 """LLM prompt templates for the AI Secretary.
 
 Note: System prompts / personas are now stored as separate files
-in ~/.ai-secretary/personas/ and loaded automatically by the router.
+in config/personas/ and loaded automatically by the router.
 These templates contain only the task-specific user prompts.
 """
 

@@ -1,0 +1,169 @@
+# Namoo — AI Research Secretary
+
+Namoo is an always-on AI research secretary that runs as a Claude Code daemon,
+connected to Discord. It manages the Obsidian research vault, generates reports,
+ingests papers, tracks tasks, and provides research assistance.
+
+## Architecture
+
+Namoo is implemented as a single Claude Code skill (`.claude/skills/namoo/`)
+with an MCP server for vault operations. No custom daemon code — Claude Code
+IS the daemon.
+
+```
+User (Discord) --> Claude Code (tmux) --> namoo skill + MCP server --> Obsidian vault
+```
+
+### Components
+
+| Component | Location | Role |
+|-----------|----------|------|
+| Namoo skill | `.claude/skills/namoo/SKILL.md` | Identity, capabilities, decision framework |
+| Supporting docs | `.claude/skills/namoo/*.md` | Vault structure, MCP tools, workflows, scheduling |
+| MCP server | `src/ai_secretary/mcp_server.py` | Exposes CLI functions as structured tools |
+| MCP config | `.claude/skills/namoo/mcp.json` | Server connection config |
+| Launch script | `.claude/skills/namoo/start.sh` | Starts daemon in tmux session |
+| Project config | `config/config.yaml` | Roles, projects, interests, arxiv settings |
+| Personas | `config/personas/*.md` | LLM role persona prompts |
+| Secrets | `.env/secrets.yaml` | API keys (gitignored) |
+
+## Skill Structure
+
+```
+.claude/skills/namoo/
+  SKILL.md              Main skill: identity, tool strategy, decision framework
+  vault-structure.md    Vault layout and project discovery
+  mcp-tools.md          All 18 MCP tools with arguments
+  workflows.md          Common interaction patterns
+  scheduling.md         6 cron task definitions
+  mcp.json              MCP server connection config
+  start.sh              Daemon launch script
+```
+
+## Starting the Daemon
+
+```bash
+# Manual start
+.claude/skills/namoo/start.sh
+
+# Attach to the session
+tmux attach -t namoo
+```
+
+The script starts Claude Code in a tmux session named "namoo", launched from
+the project root so skills are auto-discovered. It connects the Discord channel
+plugin and the namoo MCP server.
+
+## How Namoo Decides What To Do
+
+Namoo uses a 5-level decision framework:
+
+| Level | Action | Example |
+|-------|--------|---------|
+| 0 | Direct answer (no tools) | "What is diffusion?" |
+| 1 | Read vault files | "What's the status of DirectReassembly?" |
+| 2 | Single MCP tool call | "Generate today's report" |
+| 3 | Multi-step (tools + reads) | "Give me a full status update" |
+| 4 | Autonomous workflow | "Find papers about X and summarize" |
+
+### Tool Strategy
+
+- **Read queries**: Use Read tool directly on vault files (fast)
+- **Write operations**: Use MCP tools (reports, analysis, sync)
+- **External APIs**: MCP tools for TickTick, paper search
+
+## Discord Workflows
+
+### Daily Use
+- Ask "What should I work on today?" — reads reports + trackers
+- Send arxiv links — auto-ingested, summarized, saved to vault
+- Log reflections — "today I worked on X" -> saved to daily report
+- Ask research questions — answers from vault context or general knowledge
+
+### Paper Ingestion
+1. User sends arxiv link in Discord
+2. Namoo calls `ingest_arxiv_paper()` MCP tool
+3. Paper fetched, AI-summarized, saved with frontmatter
+4. Asks if user wants to save elsewhere too
+
+### Reflection Logging
+User sends "today I worked on X, read Y paper":
+-> Namoo calls `log_reflection()` to append to daily report
+
+## Scheduled Tasks
+
+All managed via Claude Code CronCreate (re-registered every 2 days):
+
+| Schedule | Task | Action |
+|----------|------|--------|
+| 8:03 AM daily | Daily report | Generate + Discord summary |
+| 11:03 PM Sunday | Weekly maintenance | Report + reading list + memory update |
+| 8:03 AM 1st | Monthly report | Generate + Discord summary |
+| 9 PM daily | Evening alerts | Deadline warnings, overdue tasks |
+| Noon / 2 days | Cron refresh | Re-register all tasks |
+| Every 6 hours | Health check | Verify vault mount |
+
+See `.claude/skills/namoo/scheduling.md` for full cron definitions.
+
+## Configuration
+
+### Project config (tracked in git)
+
+```
+config/
+  config.yaml           Roles, projects, interests, arxiv, output settings
+  personas/             LLM role persona prompts (6 files)
+  interest_profile.md   Auto-generated research interest profile
+  reading_tracker.json  Paper reading history
+```
+
+### Secrets (gitignored)
+
+```
+.env/
+  secrets.yaml          API keys (gemini, openai)
+  ticktick.json         TickTick OAuth config
+  ticktick_v2_session.json  TickTick session tokens
+  focus_cache/          TickTick focus time cache
+  logs/                 Runtime logs
+```
+
+API keys are loaded from `.env/secrets.yaml` and merged with `config/config.yaml`
+at runtime. Environment variables (`GEMINI_API_KEY`, `OPENAI_API_KEY`) also work
+as fallback.
+
+## MCP Tools
+
+See `.claude/skills/namoo/mcp-tools.md` for the full reference of all 18 tools.
+
+Categories:
+- **Vault Queries** (read-only): project_list, project_status, dashboard, ticktick_status, reading_list_status, open_questions
+- **Reports** (write): generate_report, backfill_report_ai, period_report
+- **Maintenance** (write): memory_update, config_sync
+- **TickTick** (external): ticktick_sync
+- **Analysis** (write, slow): analyze_project, generate_reading_list
+- **Search**: search_vault
+- **Papers** (write): ingest_arxiv_paper, save_paper
+- **Reflection** (write): log_reflection
+
+## Relationship to namoo-ai CLI
+
+Namoo uses the `namoo-ai` CLI tool under the hood — the MCP server wraps CLI
+functions. You can still use the CLI directly:
+
+```bash
+namoo-ai dashboard
+namoo-ai report daily
+namoo-ai analyze -p "Project Name"
+```
+
+The daemon adds Discord access, scheduling, and natural language routing on top.
+
+## History
+
+Namoo evolved through these stages:
+1. **coordinator.md** (v1) — reactive CLI coordinator with `--system-prompt-file`
+2. **~/.namoo/system.md** (v2) — always-on daemon with Discord + MCP
+3. **`.claude/skills/namoo/`** (v3, current) — Claude Code skill with supporting files
+
+Archived artifacts from v1/v2 are in `Archive/`.

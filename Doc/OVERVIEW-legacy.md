@@ -37,7 +37,7 @@ A Python CLI research assistant for a CS PhD student. Integrates Obsidian vault,
                      │ accumulates over week
 ┌────────────────────┴────────────────────────────────────┐
 │                  WEEKLY (end of week)                     │
-│  Scheduled: every Sunday at 8:00 PM (covers Mon-Sun)     │
+│  Scheduled: every Sunday at 11:00 PM (covers Mon-Sun)    │
 │  ai-secretary report weekly                              │
 │  -> Focus Distribution tables (daily bars, by project/   │
 │     tag/task with hours, %, visual bars)                 │
@@ -205,7 +205,7 @@ Reports run automatically via macOS launchd:
 | Report | Schedule | Coverage |
 |--------|----------|----------|
 | Daily | Every day at 8:00 AM | Today |
-| Weekly | Every Sunday at 8:00 PM | Monday - Sunday |
+| Weekly | Every Sunday at 11:00 PM | Monday - Sunday |
 | Monthly | Last day of month at 8:00 AM | 1st - last day of month |
 
 Weekly also runs: reading-list, memory update, profile update.

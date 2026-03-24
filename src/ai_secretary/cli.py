@@ -14,6 +14,31 @@ from ai_secretary.config import DEFAULT_CONFIG_PATH, Config, ProjectConfig, init
 console = Console()
 
 
+def _log_cli(
+    command: str,
+    category: str,
+    summary: str,
+    project: str | None = None,
+    topics: list[str] | None = None,
+    user_input: str | None = None,
+    ai_response: str | None = None,
+) -> None:
+    """Log a CLI command as user activity (best-effort, never raises)."""
+    try:
+        from ai_secretary.activity import log_activity
+        log_activity(
+            source=f"cli:{command}",
+            category=category,
+            summary=summary,
+            project=project,
+            topics=topics,
+            user_input=user_input,
+            ai_response=ai_response,
+        )
+    except Exception:
+        pass
+
+
 def _latex_to_unicode(text: str) -> str:
     """Convert LaTeX math ($..$ and $$..$$) in text to Unicode approximations."""
     import re
@@ -666,6 +691,7 @@ def report_daily(ctx, no_ai):
 
     console.print(f"  [dim]Saved to:[/dim] {report_path}")
     console.print()
+    _log_cli("report", "report", "Generated daily report")
 
 
 @report.command("weekly")
@@ -700,6 +726,7 @@ def report_weekly(ctx, no_ai):
 
     console.print(f"  [dim]Saved to:[/dim] {report_path}")
     console.print()
+    _log_cli("report", "report", "Generated weekly report")
 
 
 @report.command("monthly")
@@ -734,6 +761,7 @@ def report_monthly(ctx, no_ai):
 
     console.print(f"  [dim]Saved to:[/dim] {report_path}")
     console.print()
+    _log_cli("report", "report", "Generated monthly report")
 
 
 @report.command("backfill")
@@ -1174,6 +1202,7 @@ DO NOT fabricate papers. Only include real papers found via web search.
             console.print(f"  [dim]Cost: ${response.cost_usd:.4f}[/dim]")
 
         console.print(f"\n  [green]Digest written to:[/green] {output_path}")
+        _log_cli("papers", "paper_work", f"Paper search for {pname}", project=pname)
 
 
 @papers.command("interests")
@@ -2052,6 +2081,7 @@ def analyze(ctx, project_name, deep, tough, feedback_mode, focus_area, reviews_p
         console.print(f"  [dim]Pipeline: {pipeline_label} | Context: {n_anns} annotations, digests, "
                        f"{'with' if ai_context else 'no'} AI context + tracker{evidence_info}[/dim]")
         console.print(f"  [green]Analysis written to:[/green] {output_path}")
+        _log_cli("analyze", "analysis", f"Analyzed project (deep={deep})", project=pname)
 
     _print_usage(router)
 
@@ -3024,6 +3054,14 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             console.print()
             console.print(Markdown(_latex_to_unicode(assistant_msg)))
             console.print()
+
+            # Log this turn
+            _log_cli(
+                "chat", "chat", f"Chat turn in {project_name}",
+                project=project_name,
+                user_input=user_input,
+                ai_response=assistant_msg[:300],
+            )
 
         except Exception as e:
             console.print(f"  [red]Error: {e}[/red]")
@@ -4129,7 +4167,7 @@ def _run_post_promote_automation(
         console.print(f"    [bold]main_keywords:[/bold] {', '.join(main_keywords)}")
     if extra_keywords:
         console.print(f"    [bold]extra_keywords:[/bold] {', '.join(extra_keywords)}")
-    console.print(f"  [dim]Edit ~/.ai-secretary/config.yaml to refine these keywords[/dim]")
+    console.print(f"  [dim]Edit config/config.yaml to refine these keywords[/dim]")
 
     # ── Step 2: Run papers reference ────────────────────────────────
     if not skip_search:
@@ -4692,7 +4730,7 @@ def idea_promote(ctx, name, project_name, no_search, no_auto):
             )
         else:
             console.print(f"\n[yellow]Next steps (automation skipped):[/yellow]")
-            console.print(f"  1. Add keywords: edit ~/.ai-secretary/config.yaml")
+            console.print(f"  1. Add keywords: edit config/config.yaml")
             console.print(f"  2. Or run: ai-secretary config sync")
             console.print(f"  3. Search papers: ai-secretary papers search -p '{project_name}'")
 

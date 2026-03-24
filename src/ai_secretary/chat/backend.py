@@ -165,6 +165,7 @@ class ClaudeCLIBackend(ChatBackend):
     _KNOWN_PATHS = [
         "/Applications/cmux.app/Contents/Resources/bin/claude",
         os.path.expanduser("~/.claude/local/claude"),
+        os.path.expanduser("~/.local/bin/claude"),
         "/usr/local/bin/claude",
     ]
 

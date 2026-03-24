@@ -17,7 +17,8 @@ from urllib.parse import urlencode, urlparse, parse_qs
 import urllib.request
 import urllib.error
 
-TICKTICK_CONFIG_PATH = Path.home() / ".ai-secretary" / "ticktick.json"
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+TICKTICK_CONFIG_PATH = _PROJECT_ROOT / ".env" / "ticktick.json"
 
 BASE_URL = "https://api.ticktick.com/open/v1"
 AUTH_URL = "https://ticktick.com/oauth/authorize"
@@ -158,7 +159,7 @@ def _get_inbox_id() -> str | None:
 
     The TickTick Open API ``GET /project`` does not list the Inbox.
     The inbox ID (format ``inbox<user_id>``) is cached in
-    ``~/.ai-secretary/ticktick.json`` under the ``inbox_id`` key.
+    ``.env/ticktick.json`` under the ``inbox_id`` key.
 
     On first call, attempts auto-discovery by probing the API with
     candidate IDs derived from existing project metadata.
@@ -556,7 +557,7 @@ def sync_reading_list_to_ticktick(
 # ---------------------------------------------------------------------------
 
 
-_V2_SESSION_PATH = Path.home() / ".ai-secretary" / "ticktick_v2_session.json"
+_V2_SESSION_PATH = _PROJECT_ROOT / ".env" / "ticktick_v2_session.json"
 
 
 def _v2_login(username: str, password: str) -> dict | None:
@@ -697,7 +698,7 @@ def _v2_get(endpoint: str, cookies: dict) -> list | dict | None:
         return None
 
 
-_FOCUS_CACHE_DIR = Path.home() / ".ai-secretary" / "focus_cache"
+_FOCUS_CACHE_DIR = _PROJECT_ROOT / ".env" / "focus_cache"
 
 
 def _focus_cache_path(days: int, start_date: str | None = None, end_date: str | None = None) -> Path:

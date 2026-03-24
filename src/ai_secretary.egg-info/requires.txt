@@ -9,6 +9,7 @@ bibtexparser>=1.4
 scholarly>=1.7
 pymupdf>=1.24
 flatlatex>=0.15
+mcp>=1.0
 
 [dev]
 pytest>=7.0
