@@ -22,5 +22,8 @@ build/
 ._*
 Thumbs.db
 
+# OMC (oh-my-claudecode)
+.omc/
+
 # Logs
 *.log
