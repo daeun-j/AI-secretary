@@ -9,12 +9,13 @@ and Claude Code's native tools for fast file reads.
 ## Architecture
 
 ```
-Discord DM ──> Claude Code (Sonnet 4.6) ──> MCP Server (18 tools)
+Discord DM ──> Claude Code (Sonnet 4.6) ──> MCP Server (reports, analysis, search)
                     │                              │
                     ├── Read/Write vault files      ├── generate_report()
-                    ├── Bash (namoo-ai CLI)         ├── analyze_project()
-                    ├── CronCreate (scheduling)     ├── ingest_arxiv_paper()
-                    └── Discord reply               └── log_reflection()
+                    ├── WebFetch (paper reading)    ├── generate_report()
+                    ├── Bash (namoo-ai CLI)         ├── search_vault()
+                    ├── CronCreate (scheduling)     └── log_reflection()
+                    └── Discord reply
 ```
 
 ## Files
@@ -59,7 +60,7 @@ Note: Old cron scripts in `~/.ai-secretary/scripts/` still run as fallback.
 | "What's DirectReassembly status?" | Reads `Project/DirectReassembly/2. Project Tracker.md` directly |
 | "Generate today's report" | Calls `generate_report("daily")` MCP tool |
 | "I read 2 papers today, worked on loss function" | Calls `log_reflection(text, "daily")` |
-| `https://arxiv.org/abs/2401.12345` | Calls `ingest_arxiv_paper(url)` — downloads, summarizes, saves |
+| `https://arxiv.org/abs/2401.12345` | Fetches paper via WebFetch, summarizes it, writes to vault directly |
 | "Find active inference papers in vault" | Calls `search_vault("active inference")` |
 | "Summarize last 2 weeks" | Calls `period_report(start, end)` |
 

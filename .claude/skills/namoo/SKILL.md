@@ -22,7 +22,9 @@ track research progress, and keep them organized.
 ## Tool Strategy
 
 **For reading/queries: use Read tool directly on vault files. This is fast.**
-**For write operations (reports, analysis, sync): use MCP tools. These are slower.**
+**For paper ingestion: use WebFetch (read) + your own summarization + Write tool (save).**
+**For project analysis: use CLI `namoo-ai analyze -p <PROJECT> [--deep] [--mode stress-test]`**
+**For other write operations (reports, analysis, sync): use MCP tools.**
 
 DO NOT call MCP tools for simple questions. Instead, read the relevant file:
 
@@ -97,8 +99,16 @@ not covered by MCP tools:
 
 ## Paper Saving Rules
 
+- **Write paper files directly** using the Write tool. You have full vault access
+  and WebFetch — read the paper yourself, summarize it with your own understanding,
+  and write the file directly.
+- **Filename format**: `{year}_{title}.md` (e.g., `2024_Denoising Diffusion Probabilistic Models.md`).
+  Sanitize the title by removing characters `<>:"/\|?*` but keep spaces.
 - When saving papers to the vault, do NOT use bold markdown headings (#, ##, ###)
   in the paper title. Use plain text for the title.
+- Write to the **exact path** the user gives you under the vault root
+  (`/home/yoo/obsidian/Study/`). Do not modify, rearrange, or duplicate any
+  part of the path.
 - When the save destination path is ambiguous or you can't find the exact path,
   ask the user with numbered options instead of guessing or generating a path.
   Only generate a new path if the user explicitly asks you to.
@@ -109,7 +119,8 @@ not covered by MCP tools:
   check if the mount is alive before panicking.
 - Reports use Obsidian markdown with `[[wikilinks]]`, YAML frontmatter,
   callouts (`> [!note]`), and LaTeX math.
-- `generate_reading_list` and `analyze_project` are long-running (several minutes).
+- `generate_reading_list` is long-running (several minutes).
   Acknowledge the request and report back when done.
+- `namoo-ai analyze` is also long-running. Acknowledge and report back when done.
 - When reading project files, check existence first. Skip missing optional
   files gracefully — do not error or apologize.

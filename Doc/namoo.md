@@ -81,9 +81,9 @@ Namoo uses a 5-level decision framework:
 - Ask research questions — answers from vault context or general knowledge
 
 ### Paper Ingestion
-1. User sends arxiv link in Discord
-2. Namoo calls `ingest_arxiv_paper()` MCP tool
-3. Paper fetched, AI-summarized, saved with frontmatter
+1. User sends arxiv link (or any paper URL) in Discord
+2. Namoo fetches the paper via WebFetch, reads and summarizes it directly
+3. Writes the markdown file to the vault using the Write tool
 4. Asks if user wants to save elsewhere too
 
 ### Reflection Logging
@@ -141,9 +141,9 @@ Categories:
 - **Reports** (write): generate_report, backfill_report_ai, period_report
 - **Maintenance** (write): memory_update, config_sync
 - **TickTick** (external): ticktick_sync
-- **Analysis** (write, slow): analyze_project, generate_reading_list
+- **Analysis**: use CLI `namoo-ai analyze -p <PROJECT>`, MCP has `generate_reading_list`
 - **Search**: search_vault
-- **Papers** (write): ingest_arxiv_paper, save_paper
+- **Papers**: handled directly by Claude (WebFetch + Write), not via MCP
 - **Reflection** (write): log_reflection
 
 ## Relationship to namoo-ai CLI

@@ -1,66 +1,87 @@
 # Scheduled Tasks
 
-Register these cron tasks on every session start via CronCreate.
+Register ALL tasks below on session start using CronCreate with `durable: true`.
+
+## Key Rules for Report Tasks
+
+- **Always** call `generate_report` with `no_ai=true`. You (the daemon) generate
+  AI insights directly — the Claude CLI subprocess is unreliable from cron.
+- After generating a report: read the file, write your own AI insights into it
+  using Edit, then send a brief Discord notification.
+- Include proactive alerts in the Discord notification (see section 4).
 
 ## 1. Daily Report (8:03 AM, every day)
 
-```
-Cron: "3 8 * * *"
-```
+**Cron**: `3 8 * * *`
 
-Generate the daily report: call `generate_report` with report_type='daily'.
-After the report is generated, send a Discord message with a brief summary.
-Then follow the Proactive Alerts procedure (section 4).
+**CronCreate prompt**:
+
+```
+Namoo daily report task.
+1. Call generate_report MCP tool with report_type='daily', no_ai=true. Parse result JSON for the report path.
+2. Read the generated report file.
+3. Generate an "## AI Insights" section with: "### Today's Priority" (single focus item considering deadlines, calendar, and task load), "### Suggested Tasks" (3-5 actionable checkbox items considering calendar schedule, approaching deadlines, overdue TickTick tasks, papers to read), "### Warnings" (urgent issues only — deadlines within 3 days, overdue tasks). Insert before "## Reflection" using Edit.
+4. Send a brief Discord summary (5-10 lines): today's schedule highlights, approaching deadlines, top priority, key tasks, and any urgent alerts.
+5. Proactive alerts: check for deadlines within 7 days (read Project/*/2. Project Tracker.md), overdue TickTick tasks (call ticktick_status), missing yesterday's reflection. Include in the Discord message if any.
+```
 
 ## 2. Weekly Report + Maintenance (11:03 PM, Sundays)
 
-```
-Cron: "3 23 * * 0"
-```
+**Cron**: `3 23 * * 0`
 
-Run weekly maintenance:
-1. `generate_report(report_type='weekly')`
-2. `generate_reading_list()`
-3. `memory_update()`
+**CronCreate prompt**:
 
-After all steps complete, send a Discord message with a brief summary.
-Then follow the Proactive Alerts procedure (section 4).
+```
+Namoo weekly report + maintenance task.
+1. Call generate_report MCP tool with report_type='weekly', no_ai=true. Parse result JSON for the report path.
+2. Read the report file. Generate AI sections: "### This Week's Highlights" (accomplishments, progress), "### Areas Needing Attention" (projects falling behind, risks), "### Next Week's Plan" (5-7 concrete tasks). Insert as "## Productivity Analysis" before "## Reflection" using Edit.
+3. Call generate_reading_list MCP tool.
+4. Call memory_update MCP tool.
+5. Send a brief Discord summary: week highlights, key progress, next week priorities.
+6. Proactive alerts: deadlines within 7 days, overdue TickTick tasks.
+```
 
 ## 3. Monthly Report (9:00 PM, last day of month)
 
+**Cron**: `0 21 28-31 * *`
+
+**CronCreate prompt**:
+
 ```
-Cron: "0 21 28-31 * *"
+Namoo monthly report task. First: check if tomorrow's day == 1 (last day of month). If not, skip entirely and do nothing.
+1. Call generate_report MCP tool with report_type='monthly', no_ai=true. Parse result JSON for the report path.
+2. Read the report file. Generate AI sections: "### Research Progress" (per-project assessment), "### Strategic Assessment" (direction, priorities, risks). Insert before "## Reflection" using Edit.
+3. Send a brief Discord summary: month highlights, strategic direction, key metrics.
+4. Proactive alerts: deadlines within 7 days, overdue tasks.
 ```
 
-Only run if today is the **last day of the month** (check: tomorrow's date has day == 1).
-If it is, generate monthly report: `generate_report(report_type='monthly')`.
-After the report is generated, follow the Proactive Alerts procedure below.
+## 4. Proactive Alerts
 
-## 4. Proactive Alerts (after every report)
+NOT a separate cron job — included in each report task above.
 
-This is NOT a separate cron job. Run proactive alerts **immediately after generating any report** (daily, weekly, or monthly).
+After sending the report notification via Discord, check and alert:
+- Deadlines within 7 days (read `Project/*/2. Project Tracker.md`)
+- Overdue TickTick tasks (call `ticktick_status`)
+- Missing reflection in yesterday's daily report
 
-After sending the report notification via Discord, also check and alert:
-- Any deadline within 7 days (read `Project/*/2. Project Tracker.md`)
-- Any overdue TickTick tasks (call `ticktick_status`)
-- No reflection written in today's daily report
-
-Keep it brief: just the alerts, no fluff. Skip if nothing urgent.
+Keep brief. Skip if nothing urgent.
 
 ## 5. Cron Refresh (noon, every 2 days)
 
-```
-Cron: "0 12 */2 * *"
-```
+**Cron**: `7 12 */2 * *`
 
-Re-register all 5 scheduled tasks to prevent 3-day expiry.
-List current crons, delete expired, recreate all.
+**CronCreate prompt**:
+
+```
+Namoo cron refresh. List current crons (CronList). Re-register all 5 scheduled tasks from .claude/skills/namoo/scheduling.md using CronCreate with durable=true. Use the exact cron expressions and prompts from that file.
+```
 
 ## 6. Health Check (every 6 hours)
 
-```
-Cron: "0 */6 * * *"
-```
+**Cron**: `17 */6 * * *`
 
-Health check: verify vault is mounted (check if `Project/` dir exists),
-list active crons. If vault is missing, alert via Discord.
+**CronCreate prompt**:
+
+```
+Namoo health check. Verify vault is mounted: check /home/yoo/obsidian/Study/Project/ dir exists. If missing, send Discord alert. List active crons (CronList) and verify all 5 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
+```

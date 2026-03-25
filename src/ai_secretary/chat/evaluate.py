@@ -75,6 +75,7 @@ def run_evaluate_mode(
 
     # State
     history: list[dict[str, str]] = []
+    pending_context: list[str] = []
     conversation_summary: str = ""
     primary_session: str | None = None
     secondary_session: str | None = None
@@ -124,9 +125,14 @@ def run_evaluate_mode(
                 console.print("  [dim]Usage: /add <url> or /add <filename> or /add [[Paper Name]][/dim]")
                 continue
             if vault_path:
+                tmp_history: list[dict[str, str]] = []
                 from ai_secretary.cli import _add_external_context
-                added = _add_external_context(cmd_arg, vault_path, history, console)
-                if not added:
+                added = _add_external_context(cmd_arg, vault_path, tmp_history, console)
+                if added:
+                    for msg in tmp_history:
+                        pending_context.append(msg["content"])
+                        history.append({"role": "user", "content": f"/add {cmd_arg}"})
+                else:
                     console.print("  [yellow]Could not load content.[/yellow]")
             else:
                 console.print("  [yellow]Vault path not configured.[/yellow]")
@@ -140,14 +146,21 @@ def run_evaluate_mode(
             console.print("  [dim]/exit    — quit chat[/dim]")
             continue
 
+        # Prepend any pending /add context to this message
+        prompt_input = user_input
+        if pending_context:
+            context_block = "\n\n".join(pending_context)
+            prompt_input = f"{context_block}\n\n---\n\n{user_input}"
+            pending_context.clear()
+
         # Build prompt with conversation summary for context
         if conversation_summary:
             full_prompt = (
                 f"[Previous conversation summary: {conversation_summary}]\n\n"
-                f"User: {user_input}"
+                f"User: {prompt_input}"
             )
         else:
-            full_prompt = user_input
+            full_prompt = prompt_input
 
         # Step 1: Primary answers
         console.print()

@@ -23,11 +23,57 @@ When user sends something like "today I worked on X, read Y paper, struggled wit
 ## Paper Link Workflow
 
 When user sends an arxiv link (or any paper URL):
-1. Call `ingest_arxiv_paper(url, project=..., destination=...)` if it's arxiv
-2. Or: use WebFetch to read the page, summarize it yourself, then call
-   `save_paper(title, url, summary, destination, subfolder, ...)` for non-arxiv
-3. Tell the user what was saved and where
-4. Ask if they want to save it somewhere else too (e.g. both annotations and project)
+1. **Read the paper**: Use WebFetch to fetch the page (arxiv abstract page or
+   HTML version at `https://arxiv.org/html/{id}` for full text). Read the full
+   content yourself — your context window is much larger than the MCP pipeline's
+   30k char limit.
+2. **Summarize it yourself**: Generate a structured summary using your own
+   understanding. This produces better results than routing through a smaller
+   LLM via the MCP summarization pipeline.
+3. **Write the file directly**: Use the Write tool to save the markdown file
+   to the vault. Use the standard paper frontmatter format:
+   ```yaml
+   ---
+   year: {year}
+   authors:
+     - Author One
+     - Author Two
+   link: {url}
+   code URL: ""
+   supplemental: ""
+   data set: []
+   field:
+     - {field1}
+   status: AI-Summarized
+   relevance: 0
+   tags:
+     - {tag1}
+   ---
+   ```
+   Filename: `{year}_{title}.md` (sanitize `<>:"/\|?*` from title, keep spaces).
+4. **Path rules**: The user specifies where to save. Write exactly to that path
+   under the vault root (`/home/yoo/obsidian/Study/`). If the user says
+   "save at Annotations/Diffusion/Theory", write to
+   `/home/yoo/obsidian/Study/Annotations/Diffusion/Theory/<filename>.md`.
+   If the path is ambiguous or you're unsure, ask the user with numbered options.
+   NEVER guess or infer a path that wasn't given.
+5. Tell the user what was saved and where.
+6. Ask if they want to save it somewhere else too (e.g. both annotations and project).
+
+## PDF Attachment Workflow
+
+When a user sends a PDF file over Discord (message will have `attachment_count`):
+1. **Download it**: Call `download_attachment(chat_id, message_id)` to get the
+   local file path.
+2. **Read it**: Use the Read tool on the downloaded PDF path. For large PDFs
+   (>10 pages), read in chunks using the `pages` parameter (e.g., `pages="1-20"`).
+3. **Summarize and save**: Same as the paper link workflow — summarize it yourself,
+   write the markdown file directly to the vault with proper frontmatter.
+4. **Ask where to save** if the user didn't specify a location. Present numbered
+   options based on the paper's topic and existing vault folders.
+
+This also works for any other file type the user sends (images, code, etc.) —
+download first, then process with the appropriate tool.
 
 ## Status Check
 
@@ -63,7 +109,11 @@ When user sends an arxiv link (or any paper URL):
 ## Analysis Request
 
 "Analyze my [project] idea"
-1. Run `analyze_project(project)` (or deep=true for thorough analysis)
+1. Run via Bash: `/home/yoo/anaconda3/envs/ai-secretary/bin/namoo-ai analyze -p <PROJECT>`
+   - Add `--deep` for deep analysis with evidence gathering
+   - Add `--tough` for NeurIPS-level adversarial critique
+   - Add `--mode <MODE>` to skip interactive selection (explore/formulate/stress-test/pre-submit/post-review)
+   - Note: without `--mode`, the CLI prompts interactively — use `--mode stress-test` as default for non-interactive runs
 2. Read the generated analysis file from `AI_Analysis/`
 3. Highlight key findings
 

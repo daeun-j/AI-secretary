@@ -16,11 +16,18 @@ cd "$PROJECT"
 
 tmux new-session -d -s "$SESSION" -x 200 -y 50 \
     "$CLAUDE \
-        --model claude-sonnet-4-6 \
+        --model claude-opus-4-6 \
         --channels plugin:discord@claude-plugins-official \
         --dangerously-skip-permissions \
         --mcp-config $PROJECT/.claude/skills/namoo/mcp.json"
 
 # Auto-approve workspace trust prompt
 sleep 8
+tmux send-keys -t "$SESSION" Enter
+
+# Wait for Claude to fully initialize (MCP servers, skill loading)
+sleep 30
+
+# Register all scheduled tasks on startup
+tmux send-keys -t "$SESSION" -l "Read .claude/skills/namoo/scheduling.md and register all 6 scheduled tasks using CronCreate with durable=true. Use the exact cron expressions and prompts from that file."
 tmux send-keys -t "$SESSION" Enter

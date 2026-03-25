@@ -39,6 +39,7 @@ def run_passthrough_mode(
     console.print()
 
     history: list[dict[str, str]] = []
+    pending_context: list[str] = []
     last_saved_index: int = 0
     session_id: str | None = None
 
@@ -83,9 +84,17 @@ def run_passthrough_mode(
                 console.print("  [dim]Usage: /add <url> or /add <filename> or /add [[Paper Name]][/dim]")
                 continue
             if vault_path:
+                # Use a temporary list to capture what _add_external_context loads
+                tmp_history: list[dict[str, str]] = []
                 from ai_secretary.cli import _add_external_context
-                added = _add_external_context(cmd_arg, vault_path, history, console)
-                if not added:
+                added = _add_external_context(cmd_arg, vault_path, tmp_history, console)
+                if added:
+                    for msg in tmp_history:
+                        # Queue full content for CLI backend
+                        pending_context.append(msg["content"])
+                        # Save only the label in history (for /save)
+                        history.append({"role": "user", "content": f"/add {cmd_arg}"})
+                else:
                     console.print("  [yellow]Could not load content.[/yellow]")
             else:
                 console.print("  [yellow]Vault path not configured — cannot load files.[/yellow]")
@@ -100,9 +109,12 @@ def run_passthrough_mode(
             console.print("  [dim]/exit    — quit chat[/dim]")
             continue
 
-        # Just send the user message. First turn gets project context
-        # via system_prompt_path. Subsequent turns use --resume for
-        # conversation memory — no need to re-send history.
+        # Prepend any pending /add context to this message
+        prompt = user_input
+        if pending_context:
+            context_block = "\n\n".join(pending_context)
+            prompt = f"{context_block}\n\n---\n\n{user_input}"
+            pending_context.clear()
 
         # Send to CLI backend
         with Progress(
@@ -112,7 +124,7 @@ def run_passthrough_mode(
             progress.add_task(f"{backend.name} thinking...", total=None)
             try:
                 resp = backend.send_message(
-                    prompt=user_input,
+                    prompt=prompt,
                     system_prompt_path=system_prompt_path,
                     working_dir=working_dir,
                     session_id=session_id,

@@ -1,123 +1,255 @@
-# AI Secretary
+# AI Secretary (namoo-ai)
 
-AI research assistant for Obsidian — paper search, idea analysis, and interactive research discussion.
+AI research secretary for Obsidian — automated reports, paper search, idea analysis, interactive research chat, and an always-on Discord-connected daemon.
 
-## What's New
+## Prerequisites
 
-Recent additions (newest first):
+- **Python 3.11+** (via Conda/Miniforge)
+- **Obsidian vault** with the expected folder structure (see [Vault Structure](#vault-structure))
+- **API keys** for at least one LLM provider:
+  - [Gemini API key](https://aistudio.google.com/apikey) (free tier available)
+  - [OpenAI API key](https://platform.openai.com/api-keys) (optional)
+- **Claude Code** (`claude` CLI) — required for AI insights in reports and the Namoo daemon
 
-- **Automated Scheduling** — Reports now run automatically via cron. Daily at 8am, weekly Sunday 11pm (Mon-Sun coverage), monthly last day 8am (1st-last day). Manage with `schedule` command (`schedule on/off/status/run/logs`). Shell aliases: `day`, `week`, `month`.
-- **Focus Time Analytics** — Weekly and monthly reports include detailed Focus Distribution tables with daily activity bars (`███░░░`), time by project/tag/task breakdowns with hours, percentages, and visual distribution charts. Data from TickTick pomo timer via V2 API, cached locally.
-- **Revamped Weekly Report** — Focus distribution tables, restructured TickTick summary (deadline/open/completed), AI-powered Productivity Analysis, Project Insights (based on actual file changes, not paper counts), Notable Events (filtered calendar), and Advisor's Feedback.
-- **Revamped Monthly Report** — Weekly heatmap table, task summary, AI-powered Research Progress, Productivity Trends, Strategic Assessment, Advisor's Feedback, and Goals for Next Month.
-- **Calendar Available Hours** — Daily report computes free working hours (9am-10pm) by subtracting calendar events, showing free time slots.
-- **Proper Calendar Boundaries** — Weekly reports cover Monday-Sunday, monthly reports cover 1st to last day of month (not relative "last N days").
-- **Reflection System** — Daily and weekly reports now include a `## Reflection` section. Yesterday's reflection feeds into today's AI insights. Weekly reports aggregate all daily reflections for next-week planning.
-- **TickTick → Vault Sync** — `ticktick sync --from-ticktick` checks off reading list items when completed in TickTick. Default `--all` now includes reverse sync.
-- **Enhanced AI Task Suggestions** — Daily reports generate 3-5 concrete checkbox tasks. Weekly reports generate 5-7 next-week action items tied to specific projects.
-- **Weekly & Monthly Reports** — `report weekly` generates end-of-week retrospective with completed tasks, vault activity, project status, reading progress, TickTick summary, and AI insights. `report monthly` generates research velocity metrics, per-project progress, monthly reading digest, strategic recommendations, and auto-generated goals. Both support `--no-ai` to skip Claude CLI insights.
-- **Enhanced Daily Report** — `report daily` now includes TickTick task integration (overdue, due today, high priority) and Claude CLI-powered AI insights (prioritized action plan, warnings, suggested schedule). `--no-ai` flag to skip AI section.
-- **TickTick Bidirectional Sync** — `ticktick sync` pushes unchecked reading list items to TickTick (`--reading-list`) and marks completed vault papers as done in TickTick (`--completions`). Title-based deduplication prevents duplicates. Default `--all` runs both syncs.
-- **Reports Module** — Report generation extracted into dedicated `reports.py` with shared helpers for project data, TickTick context, vault activity, and Claude CLI integration.
-- **Interest Profile** — `profile update` scans your reading history (Annotations + Reference/Complete) and generates an evolving interest profile via Claude CLI. Incremental updates (ADD/BOOST/KEEP/DEMOTE) based on what you read, not keyword matching. Profile stored at `config/interest_profile.md` and synced into the vault at `Agent/interest_profile.md`.
-- **Smart Reading List** — `report reading-list` generates weekly per-project paper recommendations via Claude CLI web search. Includes TickTick reading tasks (subtask items), smart carry-over (1w keep / 2w deprioritize / 3w drop), and ArXiv ID + normalized title deduplication against 500+ vault papers. Organized by: TickTick → Projects → Interests → General/Cross-Project → Exploratory.
-- **TickTick Integration** — `ticktick setup` configures OAuth2 and `ticktick reading` shows tasks tagged "Reading" (including subtask items). Papers auto-included in weekly reading list.
-- **Papers Reference via Claude CLI** — `papers reference` now uses Claude CLI web search by default for single-pass literature surveys. Old API pipeline available via `--backend api`.
-- **Dashboard** — `ai-secretary dashboard` shows a Rich terminal overview of all projects: phase, target conference, deadline countdown, context staleness, last search date, and action items. Summary footer shows open questions, potential ideas, and papers this week.
-- **Conference Deadline Tracker** — Project Tracker frontmatter now supports `target_conference`, `deadline`, `deadline_type`, and `notification_date` fields. Dashboard shows countdown with color-coded urgency.
-- **CLI Chat Backends** — `chat` and `idea develop` now support Gemini CLI and Claude CLI as backends via `--backend gemini|claude|api`. Default: Gemini CLI (subscription-based, no per-token cost). Built-in web search, file reading, and code execution replace `<<LOOKUP>>`/`<<SEARCH>>`/`<<ARXIV>>` tags. Configure default in `chat:` section of config.
-- **Evaluate Mode** — `chat --evaluate` enables dual-AI mode where one AI answers and another critiques. Default: Gemini answers, Claude evaluates. Shows answer + evaluation side by side. Supports `/save` for conversation export.
-- **Automated Idea Promotion** — `idea promote` now auto-extracts keywords (via LLM) to `config.yaml`, runs literature search (3-year ArXiv + Scholar), and generates `1. AI_Context.md`. Skip with `--no-auto`. Also works via `/promote` in `idea develop` (includes discussion context).
-- **Live ArXiv Search in Chat** — AI can now use `<<ARXIV: query>>` tags during chat, deep chat, and idea develop sessions to search ArXiv for papers not in the vault. Returns top 5 relevance-sorted results (3-year window, no LLM scoring overhead). Works alongside existing `<<LOOKUP>>` and `<<SEARCH>>` tags.
-- **Deep Iterative Analysis** — `--deep` mode now runs a 2-round generate-verify-revise pipeline with active evidence gathering. Smart triage decides if ArXiv search is needed or vault evidence suffices. Rubric-based verification scores on 5 criteria (math rigor, novelty, feasibility, evidence support, gap coverage). Round 2 re-formulation only triggered on REVISE verdict. Up to 12 steps total.
-- **Vault Reorganization + Smart Context** — Files now have numbered prefixes (`0. Idea.md`, `1. AI_Context.md`, etc.). Progression is a folder for daily notes. `Reference.md` loaded in full. AI can use `<<LOOKUP: Paper>>` and `<<SEARCH: query>>` tags for on-demand vault access via qmd semantic search.
-- **Project Tracker** — manually-maintained `2. Project Tracker.md` per project. The AI reads it (including resolved `[[wikilinks]]`) during analyze, chat, and idea develop. Supports `(Don't Read)` to skip specific links. Phase property in frontmatter (Exploring/Formulating/Implementing/Experimenting/Writing/Under Review/Revising/Paused/Done).
-- **Analysis Evolution** — `analyze` now reads 2-3 full previous analyses (no truncation) with structured evolution diffs. Novelty trajectory tracking across analyses.
-- **Iterative Analysis Pipeline** — 8-step pipeline with adversarial critique, refined formulation, conditional novelty pivot. `--tough` flag for NeurIPS reviewer mode.
-- **Deep Chat** — `--deep` flag for adversarial Socratic discussion. Commands: `/challenge`, `/decompose`, `/evidence`, `/idea`.
-- **Idea Management** — `idea new/list/develop/promote` commands. Develop uses adversarial chat with ArXiv context.
-- **Research Question Tracker** — `questions show/extract/add/check`. Auto-extract from project files, check against new papers.
-- **Deep Literature Search** — `papers reference` scans vault Annotations + ArXiv/Scholar, generates organized Reference.md.
-- **Config Auto-Update** — `config update` uses LLM to refine project keywords based on project evolution.
+### Optional Dependencies
+
+| Tool | Purpose | Install |
+|------|---------|---------|
+| [Ollama](https://ollama.com) | Local LLM for searcher/summarizer/connector roles | `curl -fsSL https://ollama.com/install.sh \| sh` |
+| [qmd](https://github.com/qmdnls/qmd) | Semantic vault search (used in analyze, chat, MCP) | `npm install -g qmd` |
+| [gws](https://github.com/nicholasgasior/gws) | Google Calendar integration in daily reports | `npm install -g @nicholasgasior/gws` then `gws auth setup` |
+| [TickTick](https://ticktick.com) | Task management + reading list sync | Built-in OAuth setup via `namoo-ai ticktick setup` |
 
 ## Installation
 
 ```bash
-# Prerequisites: Python 3.11, Conda/Miniforge3
-# API Keys: Gemini (free tier) + OpenAI
-
+# 1. Create conda environment
 conda create -n ai-secretary python=3.11 -y
 conda activate ai-secretary
-cd /path/to/AI_Secretary
+
+# 2. Clone and install
+git clone <repo-url> AI-secretary
+cd AI-secretary
 pip install -e ".[dev]"
 
-# Setup
+# 3. Interactive setup (creates config/config.yaml)
 namoo-ai init
-# Then edit config/config.yaml and .env/secrets.yaml for API keys
+
+# 4. Add API keys
+#    Edit .env/secrets.yaml (gitignored):
+mkdir -p .env
+cat > .env/secrets.yaml << 'EOF'
+api_keys:
+  gemini: "your-gemini-key"
+  openai: "your-openai-key"   # optional
+EOF
 ```
 
-## Quick Start
+Verify installation:
 
 ```bash
-# Auto-discover projects from vault
-ai-secretary config sync
-
-# Generate/update interest profile (first time: --full)
-ai-secretary profile update --full
-
-# Generate weekly reading list
-ai-secretary report reading-list
-
-# Sync reading list → TickTick tasks
-ai-secretary ticktick sync
-
-# Morning daily report (TickTick tasks + AI insights)
-ai-secretary report daily
-
-# Update AI memory
-ai-secretary memory update
-
-# Analyze (8-step pipeline, up to 12 with --deep)
-ai-secretary analyze -p "Project Name"
-
-# Interactive chat
-ai-secretary chat -p "Project Name"
+namoo-ai --help
+namoo-ai config show
 ```
+
+## Configuration
+
+Two config files, merged at runtime:
+
+| File | Tracked | Contents |
+|------|---------|----------|
+| `config/config.yaml` | Yes | Vault path, LLM roles/models, ArXiv settings, projects, interests |
+| `.env/secrets.yaml` | No (gitignored) | API keys only |
+
+Environment variables `GEMINI_API_KEY` and `OPENAI_API_KEY` work as fallback for API keys.
+
+See `config.example.yaml` for a full annotated reference.
+
+### LLM Role Configuration
+
+Six roles route tasks to different models. Each role specifies a provider (`gemini`, `openai`, `ollama`), model, persona file (in `config/personas/`), and temperature:
+
+| Role | Used for |
+|------|----------|
+| `searcher` | Paper relevance scoring |
+| `summarizer` | Paper summarization |
+| `connector` | Finding connections between papers |
+| `thinker` | Deep analysis, idea development |
+| `evaluator` | Adversarial critique, verification |
+| `context_builder` | AI context file generation |
+
+### Project & Interest Keywords
+
+Projects and interests in `config/config.yaml` drive paper search and reading list generation:
+
+```yaml
+projects:
+  "My Project":
+    main_keywords: ["keyword1", "keyword2"]
+    extra_keywords: ["related term"]
+    categories: [cs.CV, cs.AI]
+
+interests:
+  "Topic Name":
+    main_keywords: ["topic keyword"]
+    extra_keywords: ["related"]
+    categories: [cs.LG]
+```
+
+Auto-discover projects from vault folders: `namoo-ai config sync`
+
+## Quick Start (CLI)
 
 ```bash
-# Enable automated scheduling
-schedule on
+# Generate reports
+namoo-ai report daily          # Morning briefing with AI insights
+namoo-ai report weekly         # End-of-week retrospective
+namoo-ai report monthly        # Monthly progress + strategy
 
-# Or run manually with aliases
-day                          # Daily report
-week                         # Weekly: report + reading list + memory + profile
-month                        # Monthly: report + full profile rebuild
+# Research workflows
+namoo-ai analyze -p "Project"  # 8-step analysis pipeline
+namoo-ai analyze -p "Project" --deep --mode stress-test  # 12-step deep analysis
+namoo-ai chat -p "Project"     # Interactive research chat
+namoo-ai chat -p "Project" --deep        # Adversarial Socratic mode
+namoo-ai chat -p "Project" --evaluate    # Dual-AI mode (answer + critique)
+
+# Paper management
+namoo-ai papers search -p "Project"      # Search ArXiv + Scholar
+namoo-ai papers reference -p "Project"   # Claude-powered literature survey
+namoo-ai report reading-list             # Generate weekly reading list
+
+# Idea pipeline
+namoo-ai idea new              # Create a new research idea
+namoo-ai idea develop "Idea"   # Adversarial development chat
+namoo-ai idea promote "Idea"   # Promote to full project (auto keywords + papers + context)
+
+# Task integration
+namoo-ai ticktick setup        # One-time OAuth setup
+namoo-ai ticktick sync         # Bidirectional sync with reading list
+
+# Maintenance
+namoo-ai memory update         # Update AI memory context
+namoo-ai profile update        # Update interest profile from reading history
+namoo-ai dashboard             # Rich terminal overview of all projects
 ```
 
-See [FUNCTIONS.md](FUNCTIONS.md) for the complete command reference and workflow guide.
+## Namoo Daemon (Always-On Secretary)
+
+Namoo runs as a persistent Claude Code session in tmux, connected to Discord. It generates scheduled reports with AI insights, sends notifications, and responds to research queries over Discord.
+
+### Daemon Setup
+
+**1. Install Claude Code**
+
+```bash
+# Follow https://docs.anthropic.com/en/docs/claude-code
+# Verify:
+claude --version
+```
+
+**2. Configure Discord bot**
+
+Set up a Discord bot and configure the channel access. The daemon uses the `plugin:discord` Claude Code channel.
+
+**3. Configure the MCP server**
+
+The daemon's MCP config is at `.claude/skills/namoo/mcp.json`. Update the Python path to match your conda env:
+
+```json
+{
+  "mcpServers": {
+    "namoo": {
+      "command": "/path/to/conda/envs/ai-secretary/bin/python",
+      "args": ["-m", "ai_secretary.mcp_server"],
+      "env": {
+        "PYTHONPATH": "/path/to/AI-secretary/src"
+      }
+    }
+  }
+}
+```
+
+**4. Update start.sh paths**
+
+Edit `.claude/skills/namoo/start.sh` — update `CLAUDE` and `PROJECT` paths, and the `PATH` export to include your conda env, nvm (for `gws`/`qmd`), and local bin.
+
+**5. Set up Google Calendar (optional)**
+
+```bash
+npm install -g @nicholasgasior/gws
+gws auth setup    # Follow OAuth flow for Google Calendar access
+```
+
+This adds "Today's Schedule" with events and free time slots to daily reports.
+
+**6. Start the daemon**
+
+```bash
+bash .claude/skills/namoo/start.sh
+```
+
+This will:
+- Launch Claude Code in a tmux session named `namoo`
+- Connect to Discord
+- Auto-register all scheduled tasks via CronCreate
+
+### Scheduled Tasks
+
+The daemon registers these tasks automatically on startup (defined in `.claude/skills/namoo/scheduling.md`):
+
+| Task | Schedule | What it does |
+|------|----------|-------------|
+| Daily Report | 8:03 AM daily | Generate report with calendar + AI insights, send Discord summary |
+| Weekly Report | 11:03 PM Sundays | Weekly retrospective + reading list + memory update, Discord summary |
+| Monthly Report | 9:00 PM last day of month | Monthly progress + strategy, Discord summary |
+| Health Check | Every 6 hours | Verify vault is mounted, check cron registrations |
+| Cron Refresh | Noon every 2 days | Re-register tasks before 7-day auto-expiry |
+
+Each report task also runs proactive alerts: deadline warnings, overdue TickTick tasks, missing reflections.
+
+### Daemon Management
+
+```bash
+# Check if running
+tmux list-sessions | grep namoo
+
+# Attach to see daemon output
+tmux attach -t namoo
+# (Ctrl+B, D to detach)
+
+# Restart
+bash .claude/skills/namoo/start.sh
+
+# Stop
+tmux kill-session -t namoo
+```
 
 ## Two Workflows
 
-### Automated Report Cycle (Scheduled)
+### Automated Report Cycle (via Namoo daemon)
 
-**Daily** (8am): `report daily` -> work -> write Reflection -> feeds into tomorrow
-**Weekly** (Sun 11pm): `report weekly` + `reading-list` + `memory update` + `profile update` -> write Reflection
-**Monthly** (last day 8am): `report monthly` + `profile update --full`
+```
+Daily (8am):   report daily -> work -> write Reflection -> feeds into tomorrow
+Weekly (Sun):  report weekly + reading-list + memory update -> write Reflection
+Monthly:       report monthly (strategic assessment + goals)
+```
 
-Manage with: `schedule status`, `schedule on/off [daily|weekly|monthly]`
-Manual: `day`, `week`, `month` shell aliases
+The daemon handles everything: report generation, AI insights, calendar integration, Discord notifications, and proactive alerts.
 
 ### Idea Track
 
-`idea new` → `idea develop` → `idea promote` → auto: keywords + papers + context
+```
+idea new -> idea develop -> idea promote -> auto: keywords + papers + context
+```
 
-Raw research ideas start in `Project/idea/potential/`, get developed through adversarial Socratic chat with ArXiv context, then promoted to full projects with automated keyword extraction, literature search, and AI context generation.
+Raw ideas start in `Project/idea/potential/`, get developed through adversarial chat, then promoted to full projects with automated literature search and context generation.
 
 ### Project Track
 
-`config sync` → `report reading-list` → `ticktick sync` → `memory update` → `analyze` → `chat` → `report weekly` → `report monthly` → iterate
-
-Established projects get weekly paper recommendations via the reading list (replaces `papers search`/`papers interests`), TickTick sync for task tracking, multi-step AI analysis (8-12 steps with adversarial critique and iterative evidence-backed verification in deep mode), and interactive research discussion with full project context. Weekly and monthly reports provide retrospectives and strategic recommendations.
+```
+config sync -> report reading-list -> ticktick sync -> memory update
+  -> analyze -> chat -> report weekly -> report monthly -> iterate
+```
 
 ## Vault Structure
 
@@ -125,52 +257,86 @@ Established projects get weekly paper recommendations via the reading list (repl
 Study/
   Project/
     <ProjectName>/
-      0. Idea.md, 1. AI_Context.md, 2. Project Tracker.md
-      3. Reference.md, 4. Questions.md, 5. TODO.md
-      Progression/                ← daily progression notes
-      Info/                       ← miscellaneous files
-      Reference/, ArXiv_Digest/, AI_Analysis/, AI_Discussion/
+      0. Idea.md                    # Core idea description
+      1. AI_Context.md              # AI-maintained project context
+      2. Project Tracker.md         # Phase, deadlines, target conference
+      3. Reference.md               # Literature survey
+      4. Questions.md               # Open research questions
+      5. TODO.md                    # Task list
+      Progression/                  # Daily progress notes
+      Info/                         # Miscellaneous files
+      Reference/                    # Paper PDFs
+      ArXiv_Digest/                 # Search results
+      AI_Analysis/                  # Analysis reports
+      AI_Discussion/                # Chat transcripts
     idea/
-      potential/                  ← raw idea notes
-      <InterestName>/             ← interest paper searches
+      potential/                    # Raw idea notes
+      <InterestName>/               # Interest-based paper collections
   1. Report/
-    1.Daily/                  ← daily morning briefings
-    2.Weekly/                 ← weekly retrospectives
-    3.Monthly/                ← monthly progress reports
-    Reading_List/             ← weekly curated reading lists
+    1.Daily/                        # Daily morning briefings
+    2.Weekly/                       # Weekly retrospectives
+    3.Monthly/                      # Monthly progress reports
+    Reading_List/                   # Weekly curated reading lists
   Template/
     Idea Note.md, Project Tracker.md
   Annotations/
-    <Topic>/<Paper>.md
-  Zotero.bib
+    <Topic>/<Paper>.md              # Paper summaries
+  Agent/
+    interest_profile.md             # Auto-generated interest profile
 ```
 
-## Future Ideas
+## MCP Server
 
-- **Zotero auto-add** — automatically import found papers into Zotero library
-- **Cross-project analysis** — find connections between ideas across different projects
-- **Enhanced semantic search** — expand qmd integration for more context types (currently used in analyze and chat)
-- **Web dashboard** — local FastAPI web UI for discoverability and overview. Project cards showing phase/last-search/last-analysis/staleness. One-click buttons for all commands (no need to remember CLI flags). History timeline of papers found, analyses run, questions added. At-a-glance indicators for which projects need attention. Complements CLI and Obsidian rather than replacing them
-- **Menu bar daemon** — lightweight macOS menu bar app (via `rumps`) that runs scheduled tasks in the background and sends native macOS notifications for new papers, stale context, and deadlines
-- **Paper reading queue** — priority-ranked reading list based on relevance + question overlap
-- **Collaboration mode** — share analysis/discussion exports with co-authors
-- **Citation graph** — visualize paper connections and influence chains
-- **Experiment tracker integration** — sync with W&B/MLflow for automatic experiment log updates
-- **Smart annotations** — auto-suggest tags, connections while reading papers in Obsidian
-- **Research roadmap generator** — multi-project timeline with milestones and dependencies
-- **Auto-fetch conference deadlines** — pull submission/camera-ready/notification dates from [aideadlin.es](http://aideadlines.org/?sub=ML,CV,NLP,RO,SP,DM,AP,KR,HCI,IRSM,MISC) when user sets `target_conference` in Project Tracker. Auto-populate deadline fields instead of manual entry
-- **Arxiv/Scholar alerts** — notify when new papers match tracked questions
-- **Literature gap analysis** — identify under-researched areas in your project domains
-- **URL/video knowledge ingestion** — standalone `learn <url>` command that fetches web pages, blog posts, or YouTube lecture transcripts (via subtitle extraction), summarizes them, and files the result into the vault (Reference/ or Annotations/)
-- **Result caching** — cache paper relevance scores and summaries so re-runs skip already-scored papers. Reduces redundant LLM calls and speeds up incremental searches
-- **Batch API support** — use OpenAI/Gemini batch endpoints (50% cheaper) for non-urgent bulk work like overnight paper scoring and weekly digest generation
+The MCP server exposes vault operations as tools for Claude Code (or any MCP client):
 
-## Configuration
+```bash
+# Run standalone
+namoo-mcp
 
-Configuration at `config/config.yaml` — vault path, LLM roles, ArXiv settings, project keywords, interests. API keys stored separately in `.env/secrets.yaml` (gitignored). See `config.example.yaml` for full reference.
+# Or via Claude Code with MCP config
+claude --mcp-config .claude/skills/namoo/mcp.json
+```
+
+18 tools available: `generate_report`, `search_vault`, `ingest_paper`, `log_reflection`, `dashboard`, `ticktick_status`, and more. See `Doc/mcp-tools.md` for the full reference.
+
+## Project Structure
+
+```
+src/ai_secretary/
+  cli.py              # Click CLI entry point
+  config.py            # Config loading (config.yaml + secrets.yaml)
+  mcp_server.py        # MCP server (18 tools)
+  reports.py           # Report generation (daily/weekly/monthly)
+  ticktick.py          # TickTick OAuth + API
+  interests.py         # Interest profile management
+  calendar.py          # Google Calendar via gws CLI
+  vault/               # Vault I/O: models, reader, writer, obsidian CLI
+  llm/                 # LLM backends: router, gemini, openai, ollama
+  arxiv/               # ArXiv search
+  scholar/             # Google Scholar search
+  analysis/            # Analysis pipeline: summarizer, connections, idea analyzer
+  memory/              # AI context management
+  chat/                # Interactive chat: backends, context, passthrough, evaluate
+
+.claude/skills/namoo/  # Namoo daemon skill (SKILL.md, scheduling, workflows, MCP config)
+config/                # Project config, personas, interest profile
+.env/                  # Secrets, TickTick tokens, cache, logs (gitignored)
+Doc/                   # Architecture, API reference, CLI reference, MCP tools docs
+```
 
 ## Tests
 
 ```bash
 python -m pytest tests/ -v
 ```
+
+## Documentation
+
+| File | Contents |
+|------|----------|
+| `Doc/architecture.md` | System architecture, module map, design patterns |
+| `Doc/api-reference.md` | All functions/classes by module with signatures |
+| `Doc/cli-reference.md` | Every CLI command with options |
+| `Doc/mcp-tools.md` | All 18 MCP server tools with arguments |
+| `Doc/vault-structure.md` | Obsidian vault layout, frontmatter formats |
+| `Doc/namoo.md` | Namoo daemon: architecture, skill structure, Discord workflows, scheduling |

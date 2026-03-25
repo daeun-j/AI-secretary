@@ -35,11 +35,12 @@ Transport: stdio | Config: `~/.namoo/mcp.json`
 |------|------|-------------|
 | `ticktick_sync(direction?)` | all/reading-list/completions/from-ticktick | Bidirectional sync |
 
-## Analysis (write, slow)
+## Analysis
+
+For project analysis, use the CLI: `namoo-ai analyze -p <PROJECT> [--deep] [--mode stress-test]`
 
 | Tool | Args | Description |
 |------|------|-------------|
-| `analyze_project(project, deep?)` | project_name + optional deep flag | Run 8-12 step analysis pipeline |
 | `generate_reading_list()` | | Weekly curated paper search via Claude CLI |
 
 ## Search
@@ -48,12 +49,10 @@ Transport: stdio | Config: `~/.namoo/mcp.json`
 |------|------|-------------|
 | `search_vault(query, mode?, n?)` | query + hybrid/semantic/keyword + max_results | qmd semantic search |
 
-## Paper Management (write)
+## Paper Management
 
-| Tool | Args | Description |
-|------|------|-------------|
-| `ingest_arxiv_paper(url, project?, dest?, subfolder?)` | arxiv URL or ID | Fetch + AI-summarize + save with frontmatter |
-| `save_paper(title, url, summary, dest, ...)` | title, url, summary + destination options | Save manually-summarized paper |
+Paper saving is handled directly by Claude CLI (WebFetch + Write).
+No MCP tools needed.
 
 ## Reflection (write)
 

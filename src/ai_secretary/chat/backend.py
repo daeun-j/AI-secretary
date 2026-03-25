@@ -225,6 +225,7 @@ class ClaudeCLIBackend(ChatBackend):
             claude, "-p", prompt,
             "--system-prompt-file", str(system_prompt_path),
             "--output-format", "json",
+            "--verbose",
             "--max-turns", "30",
         ]
         if self.tools:
@@ -260,7 +261,13 @@ class ClaudeCLIBackend(ChatBackend):
 
     @staticmethod
     def _parse_response(result: subprocess.CompletedProcess) -> CLIResponse:
-        """Parse Claude CLI JSON output."""
+        """Parse Claude CLI JSON output.
+
+        With ``--verbose``, output is a JSON array of events. The last
+        ``type=result`` entry contains metadata; assistant text lives in
+        ``type=assistant`` entries.  Without ``--verbose``, output is a
+        single JSON object with a ``result`` field.
+        """
         text = result.stdout.strip()
         if not text:
             return CLIResponse(
@@ -268,6 +275,30 @@ class ClaudeCLIBackend(ChatBackend):
             )
         try:
             data = json.loads(text)
+
+            # --verbose: JSON array of events
+            if isinstance(data, list):
+                result_item = {}
+                assistant_texts: list[str] = []
+                for item in data:
+                    if item.get("type") == "result":
+                        result_item = item
+                    elif item.get("type") == "assistant":
+                        for block in item.get("message", {}).get("content", []):
+                            if block.get("type") == "text" and block.get("text"):
+                                assistant_texts.append(block["text"])
+                content = result_item.get("result") or "\n\n".join(assistant_texts)
+                return CLIResponse(
+                    content=content or "(no response)",
+                    session_id=result_item.get("session_id", ""),
+                    cost_usd=result_item.get("cost_usd") or result_item.get("total_cost_usd"),
+                    input_tokens=result_item.get("usage", {}).get("input_tokens", 0),
+                    output_tokens=result_item.get("usage", {}).get("output_tokens", 0),
+                    model=result_item.get("model", ""),
+                    raw_json=result_item,
+                )
+
+            # Non-verbose: single JSON object
             return CLIResponse(
                 content=data.get("result", text),
                 session_id=data.get("session_id", ""),
