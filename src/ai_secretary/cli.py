@@ -2465,9 +2465,6 @@ PROJECT TRACKER (researcher's current state):
 PAPER ORGANIZATION (Reference):
 {reference_md}
 
-RECENT ARXIV DIGESTS (latest paper discoveries):
-{arxiv_digests}
-
 {open_questions}
 
 RESPONSE STYLE — THIS IS CRITICAL:
@@ -2512,9 +2509,6 @@ PROJECT TRACKER (researcher's current state):
 
 PAPER ORGANIZATION (Reference):
 {reference_md}
-
-RECENT ARXIV DIGESTS:
-{arxiv_digests}
 
 {open_questions}
 
@@ -2595,10 +2589,6 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
         except OSError:
             pass
 
-    # Recent ArXiv digests — last 5 search results with summaries
-    digest_folder = cfg.output.arxiv_digest_folder if hasattr(cfg.output, 'arxiv_digest_folder') else "ArXiv_Digest"
-    digest_text = _load_recent_digests(project.path, digest_folder)
-
     # Load project tracker (with wikilink resolution)
     from ai_secretary.analysis.idea_analyzer import _read_project_tracker
     tracker_text = _read_project_tracker(
@@ -2626,7 +2616,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             ai_context=ai_context or "(not yet generated — run 'memory update' first)",
             project_tracker=tracker_text,
             reference_md=ref_text,
-            arxiv_digests=digest_text,
+
             open_questions=questions_text,
         )
         mode_label = "[bold red]DEEP MODE[/bold red] — adversarial discussion"
@@ -2636,7 +2626,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             ai_context=ai_context or "(not yet generated — run 'memory update' first)",
             project_tracker=tracker_text,
             reference_md=ref_text,
-            arxiv_digests=digest_text,
+
             open_questions=questions_text,
         )
         mode_label = f"[dim]Role: {role}[/dim]"
@@ -2645,7 +2635,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
     console.print(f"  {mode_label}")
     has_tracker = not tracker_text.startswith("(no Project Tracker") and not tracker_text.startswith("(Project Tracker exists but")
     tracker_tag = " + tracker" if has_tracker else ""
-    console.print(f"  [dim]Context: AI_Context + Reference + recent digests{tracker_tag}[/dim]")
+    console.print(f"  [dim]Context: AI_Context + Reference{tracker_tag}[/dim]")
 
     # -----------------------------------------------------------------------
     # Route to CLI backends (passthrough or evaluate mode)
@@ -2695,7 +2685,6 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 persona_text=persona_text,
                 vault_path=cfg.vault_path,
                 project_name=project_name,
-                digest_folder=digest_folder,
                 include_custom_commands=False,
                 include_vault_instructions=(primary_type != "api"),
             )
@@ -2707,7 +2696,6 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 persona_text="",
                 vault_path=cfg.vault_path,
                 project_name=project_name,
-                digest_folder=digest_folder,
                 include_custom_commands=False,
                 include_vault_instructions=(secondary_type != "api"),
             )
@@ -2745,7 +2733,6 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 persona_text=persona_text,
                 vault_path=cfg.vault_path,
                 project_name=project_name,
-                digest_folder=digest_folder,
                 include_custom_commands=True,
             )
 
@@ -2838,7 +2825,6 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             elif cmd == "/refresh":
                 project = reader.read_project(project_name)
                 ai_context = pctx.get_context_for_prompt()
-                digest_text = _load_recent_digests(project.path, digest_folder)
                 # Reload questions for both modes
                 questions_text = ""
                 questions_path = project.path / cfg.output.questions_file
@@ -2862,7 +2848,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                         ai_context=ai_context or "(not yet generated)",
                         project_tracker=tracker_text,
                         reference_md=ref_text,
-                        arxiv_digests=digest_text,
+            
                         open_questions=questions_text,
                     )
                 else:
@@ -2871,7 +2857,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                         ai_context=ai_context or "(not yet generated)",
                         project_tracker=tracker_text,
                         reference_md=ref_text,
-                        arxiv_digests=digest_text,
+            
                         open_questions=questions_text,
                     )
                 console.print("  [dim]Context refreshed.[/dim]")
@@ -4521,7 +4507,6 @@ def idea_develop(ctx, name, role, backend):
             persona_text=persona_text,
             vault_path=cfg.vault_path,
             project_name=name,
-            digest_folder=cfg.output.arxiv_digest_folder,
             include_custom_commands=True,
         )
 

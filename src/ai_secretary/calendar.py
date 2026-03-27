@@ -51,39 +51,55 @@ def get_upcoming_events(days: int = 7) -> list[dict]:
     return _fetch_events(start, end)
 
 
+_CALENDAR_IDS = [
+    "primary",
+    "yoosj@umd.edu",
+    "REDACTED_CALENDAR_ID",  # 애플 캘린더
+]
+
+
+def _get_calendar_ids() -> list[str]:
+    """Return the list of calendar IDs to fetch events from."""
+    return _CALENDAR_IDS
+
+
 def _fetch_events(time_min: str, time_max: str) -> list[dict]:
-    """Fetch calendar events via gws CLI."""
+    """Fetch calendar events via gws CLI from all relevant calendars."""
     if not is_available():
         return []
 
-    params = json.dumps({
-        "calendarId": "primary",
-        "timeMin": time_min,
-        "timeMax": time_max,
-        "singleEvents": True,
-        "orderBy": "startTime",
-    })
+    calendar_ids = _get_calendar_ids()
+    items: list[dict] = []
 
-    try:
-        result = subprocess.run(
-            ["gws", "calendar", "events", "list", "--params", params],
-            capture_output=True, text=True, timeout=15,
-        )
-        if result.returncode != 0:
-            return []
+    for cal_id in calendar_ids:
+        params = json.dumps({
+            "calendarId": cal_id,
+            "timeMin": time_min,
+            "timeMax": time_max,
+            "singleEvents": True,
+            "orderBy": "startTime",
+        })
 
-        # Parse JSON — skip the first line if it's "Using keyring backend: keyring"
-        output = result.stdout.strip()
-        # Find the first '{' to skip any non-JSON prefix lines
-        json_start = output.find("{")
-        if json_start == -1:
-            return []
+        try:
+            result = subprocess.run(
+                ["gws", "calendar", "events", "list", "--params", params],
+                capture_output=True, text=True, timeout=15,
+            )
+            if result.returncode != 0:
+                continue
 
-        data = json.loads(output[json_start:])
-        items = data.get("items", [])
+            output = result.stdout.strip()
+            json_start = output.find("{")
+            if json_start == -1:
+                continue
 
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
-        return []
+            data = json.loads(output[json_start:])
+            for item in data.get("items", []):
+                item["_calendar_id"] = cal_id
+            items.extend(data.get("items", []))
+
+        except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
+            continue
 
     events = []
     for item in items:
@@ -115,10 +131,11 @@ def _fetch_events(time_min: str, time_max: str) -> list[dict]:
                 start_str = start_dt_str
                 end_str = end_dt_str
 
-        # Get calendar name from organizer or source
-        calendar_name = ""
-        if item.get("organizer", {}).get("displayName"):
-            calendar_name = item["organizer"]["displayName"]
+        # Get calendar name from organizer, displayName, or calendar ID
+        calendar_name = (
+            item.get("organizer", {}).get("displayName")
+            or item.get("_calendar_id", "")
+        )
 
         events.append({
             "summary": summary,
@@ -131,6 +148,8 @@ def _fetch_events(time_min: str, time_max: str) -> list[dict]:
             "location": item.get("location", ""),
         })
 
+    # Sort by start time: all-day events first, then timed events
+    events.sort(key=lambda e: (not e["all_day"], e["start_time"] or "00:00", e["start"]))
     return events
 
 

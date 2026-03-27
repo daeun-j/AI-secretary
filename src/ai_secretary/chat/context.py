@@ -18,7 +18,6 @@ VAULT ACCESS — you have DIRECT filesystem access to the researcher's vault:
 - Vault root: {vault_path}
 - Paper summaries: {vault_path}/Project/{project_name}/Reference/
 - Paper annotations: {vault_path}/Annotations/
-- ArXiv digests: {vault_path}/Project/{project_name}/{digest_folder}/
 - Project files: {vault_path}/Project/{project_name}/
 
 Use your built-in file reading and search tools to access any vault file directly.
@@ -60,7 +59,6 @@ def prepare_context_file(
     persona_text: str,
     vault_path: str,
     project_name: str,
-    digest_folder: str = "ArXiv_Digest",
     include_custom_commands: bool = True,
     include_vault_instructions: bool = True,
 ) -> Path:
@@ -71,7 +69,6 @@ def prepare_context_file(
         persona_text: The persona markdown from config/personas/.
         vault_path: Absolute path to the Obsidian vault.
         project_name: Current project name.
-        digest_folder: Name of the ArXiv digest folder.
         include_custom_commands: Whether to embed custom slash command instructions.
         include_vault_instructions: Whether to include CLI vault access instructions.
             Set False for API backends that don't have CLI tools.
@@ -93,7 +90,6 @@ def prepare_context_file(
         vault_access = CLI_VAULT_ACCESS_INSTRUCTIONS.format(
             vault_path=vault_path,
             project_name=project_name,
-            digest_folder=digest_folder,
         )
         sections.append(f"\n\n{vault_access}")
 

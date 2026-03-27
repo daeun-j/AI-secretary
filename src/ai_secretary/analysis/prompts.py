@@ -30,20 +30,27 @@ Abstract: {abstract}
 
 {abstract_note}Provide the following sections. Be technical and specific.
 
-## Abstract
-Rewrite the abstract in 2-3 sentences focusing on the core problem and solution. Do not copy verbatim.
-
-## Key Contributions
-- List 2-4 specific contributions. Name concrete things (a new loss function, a dataset, a theorem, etc.).
+## Idea (Contributions)
+Core idea and key contributions. What problem does this solve and what are the specific contributions? (2-3 sentences)
 
 ## Method
-Describe the technical approach in 3-5 sentences. Name specific architectures, algorithms, loss functions, training procedures. Use $inline$ LaTeX if it helps precision.
+Describe the technical approach in 4-6 sentences. Name specific architectures, algorithms, loss functions, training procedures, key design choices. Use $inline$ LaTeX if it helps precision.
 
-## Connection to Your Project
-How does this paper relate to the researcher's work? What ideas, techniques, or results could they borrow? Be specific. (2-3 sentences)
+## Results
+Main experimental findings. Name specific datasets, metrics, numbers, and comparisons to prior work. (2-4 sentences)
 
-## Insight
-One concrete, actionable takeaway for the researcher. What should they do differently after reading this paper? (1-2 sentences)
+## Pros/Cons
+Strengths:
+- 2-3 bullet points on what the approach does well
+
+Limitations:
+- 2-3 bullet points on weaknesses or limitations
+
+## Connections to My Work
+How does this paper relate to the researcher's work? What ideas, techniques, or results could they borrow or build on? Be specific. (2-3 sentences)
+
+## Code
+Link to official code repository if mentioned in the paper. If not available, write "Not available".
 
 IMPORTANT: Use markdown formatting. Be concise but technical. No filler.
 FORMATTING: Do NOT use [[wikilinks]]. Reference papers by name only (no brackets, no bold).
@@ -78,23 +85,27 @@ FULL PAPER TEXT:
 
 You have access to the full paper. Provide the following sections with detailed technical content.
 
-## Abstract
-Rewrite the abstract in 2-3 sentences focusing on the core problem and solution. Do not copy verbatim.
-
-## Key Contributions
-- List 3-5 specific contributions. Name concrete things (a new loss function, a dataset, a theorem, an architecture, etc.).
+## Idea (Contributions)
+Core idea and key contributions. What problem does this solve and what are the specific contributions? Name concrete things (a new loss function, a dataset, a theorem, an architecture, etc.). (3-5 sentences)
 
 ## Method
-Describe the technical approach in 5-8 sentences. Name specific architectures, algorithms, loss functions, training procedures. Include key equations using $inline$ LaTeX. Cover the main pipeline or framework.
+Describe the technical approach in 5-8 sentences. Name specific architectures, algorithms, loss functions, training procedures, key design choices. Include key equations using $inline$ LaTeX. Cover the main pipeline or framework.
 
-## Key Results
-Summarize the main experimental results. Name specific datasets, metrics, and numbers. How does it compare to prior work?
+## Results
+Summarize the main experimental results. Name specific datasets, metrics, and numbers. How does it compare to prior work? (3-5 sentences)
 
-## Connection to Your Project
-How does this paper relate to the researcher's work? What ideas, techniques, or results could they borrow? Be specific. (3-4 sentences)
+## Pros/Cons
+Strengths:
+- 2-3 bullet points on what the approach does well
 
-## Insight
-One concrete, actionable takeaway for the researcher. What should they do differently after reading this paper? (2-3 sentences)
+Limitations:
+- 2-3 bullet points on weaknesses or limitations
+
+## Connections to My Work
+How does this paper relate to the researcher's work? What ideas, techniques, or results could they borrow or build on? Be specific. (3-4 sentences)
+
+## Code
+Link to official code repository if mentioned in the paper. If not available, write "Not available".
 
 IMPORTANT: Use markdown formatting. Be concise but technical. No filler. Leverage the full paper content for depth.
 FORMATTING: Do NOT use [[wikilinks]]. Reference papers by name only (no brackets, no bold).

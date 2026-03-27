@@ -23,13 +23,26 @@ When user sends something like "today I worked on X, read Y paper, struggled wit
 ## Paper Link Workflow
 
 When user sends an arxiv link (or any paper URL):
-1. **Read the paper**: Use WebFetch to fetch the page (arxiv abstract page or
-   HTML version at `https://arxiv.org/html/{id}` for full text). Read the full
-   content yourself — your context window is much larger than the MCP pipeline's
-   30k char limit.
+1. **Read the FULL paper** (not just the abstract):
+   - For arXiv papers: ALWAYS fetch the full HTML version at `https://arxiv.org/html/{id}`.
+     Extract the arXiv ID from the URL (e.g., `2301.12345` from any arxiv.org link).
+     Do NOT just read the abstract page — you must read the full paper text.
+   - If the HTML version fails (404 or empty), fall back to the abstract page
+     at `https://arxiv.org/abs/{id}`, but tell the user you could only read the abstract.
+   - For non-arXiv URLs: fetch the page directly with WebFetch.
+   - Your context window is large enough to handle full papers. Read the whole thing.
 2. **Summarize it yourself**: Generate a structured summary using your own
    understanding. This produces better results than routing through a smaller
-   LLM via the MCP summarization pipeline.
+   LLM via the MCP summarization pipeline. Use this format:
+   - **Idea (Contributions)**: Core idea and key contributions (2-3 sentences)
+   - **Method**: Technical approach with specifics — architectures, loss functions,
+     training procedures, key design choices. Be detailed. (4-6 sentences)
+   - **Results**: Main experimental findings with datasets, metrics, numbers,
+     and comparisons to prior work (2-4 sentences)
+   - **Pros/Cons**: Strengths and limitations of the approach (2-3 bullets each)
+   - **Connections to My Work**: How this relates to the researcher's current
+     projects and what they could borrow or build on (2-3 sentences)
+   - **Code**: Link to official code repository if available, or note "Not available"
 3. **Write the file directly**: Use the Write tool to save the markdown file
    to the vault. Use the standard paper frontmatter format:
    ```yaml
