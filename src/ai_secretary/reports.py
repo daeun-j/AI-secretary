@@ -16,6 +16,8 @@ from pathlib import Path
 
 import yaml
 
+from ai_secretary.config import get_user_description
+
 
 # Phase priority order for sorting (lower = higher priority in display)
 _PHASE_ORDER: dict[str, int] = {
@@ -570,10 +572,10 @@ def _generate_ai_insights(
     report_type: str,
     cfg,
 ) -> str:
-    """Generate AI-powered insights using Claude CLI.
+    """Generate AI-powered insights using a CLI backend.
 
     Creates a temporary system prompt file and sends the gathered
-    report context to Claude CLI in non-interactive mode.
+    report context to the configured CLI backend in non-interactive mode.
 
     Args:
         context_text: Assembled report data as plaintext context.
@@ -586,12 +588,13 @@ def _generate_ai_insights(
     try:
         from ai_secretary.chat.backend import create_backend
 
-        backend = create_backend("claude", cfg)
+        report_backend = getattr(cfg.chat, "report_backend", "claude") if hasattr(cfg, "chat") else "claude"
+        backend = create_backend(report_backend, cfg)
         if not backend.is_available():
             return ""
 
         system_content = (
-            "You are a concise research advisor for a CS PhD student. "
+            f"You are a concise research advisor for {get_user_description(cfg)}. "
             "You have deep understanding of AI/ML research workflows. "
             "Provide actionable, specific recommendations. "
             "Use markdown formatting with headers (###). "
@@ -1546,19 +1549,20 @@ def _generate_weekly_ai_sections(
     focus_start: str = "",
     focus_end: str = "",
 ) -> str:
-    """Generate comprehensive weekly AI sections using Claude CLI.
+    """Generate comprehensive weekly AI sections using a CLI backend.
 
     Pre-fetches TickTick focus data in Python and passes it as context.
-    Makes ONE Claude CLI call (no tools) to generate: Productivity Analysis,
+    Makes ONE CLI call (no tools) to generate: Productivity Analysis,
     Project Insights, Notable Events, and Advisor's Feedback.
 
     Returns:
         Markdown string with all AI sections, or empty string on failure.
     """
     try:
-        from ai_secretary.chat.backend import ClaudeCLIBackend
+        from ai_secretary.chat.backend import create_backend
 
-        backend = ClaudeCLIBackend(tools=[])
+        report_backend = getattr(cfg.chat, "report_backend", "claude") if hasattr(cfg, "chat") else "claude"
+        backend = create_backend(report_backend, cfg)
         if not backend.is_available():
             return ""
 
@@ -1706,9 +1710,8 @@ def _generate_weekly_ai_sections(
         context_text = "\n".join(parts)
 
         system_content = (
-            "You are a research advisor for a 4th-year CS PhD student "
-            "working on AI/deep learning (motion generation, diffusion models, "
-            "active inference, 3D reassembly, robotics). "
+            f"You are a research advisor for {get_user_description(cfg)} "
+            f"working on AI/deep learning. "
             "You write concise, insightful weekly analysis. "
             "Use markdown formatting. Be direct and specific.\n\n"
             "IMPORTANT phase meanings:\n"
@@ -2150,15 +2153,16 @@ def _generate_monthly_ai_sections(
     cfg,
     reflections: str = "",
 ) -> str:
-    """Generate comprehensive monthly AI sections using Claude CLI.
+    """Generate comprehensive monthly AI sections using a CLI backend.
 
     Returns markdown with: Research Progress, Productivity Trends,
     Strategic Assessment, Advisor's Feedback, Goals for Next Month.
     """
     try:
-        from ai_secretary.chat.backend import ClaudeCLIBackend
+        from ai_secretary.chat.backend import create_backend
 
-        backend = ClaudeCLIBackend(tools=[])
+        report_backend = getattr(cfg.chat, "report_backend", "claude") if hasattr(cfg, "chat") else "claude"
+        backend = create_backend(report_backend, cfg)
         if not backend.is_available():
             return ""
 
@@ -2273,9 +2277,8 @@ def _generate_monthly_ai_sections(
         context_text = "\n".join(parts)
 
         system_content = (
-            "You are a senior research advisor for a 4th-year CS PhD student "
-            "working on AI/deep learning (motion generation, diffusion models, "
-            "active inference, 3D reassembly, robotics). "
+            f"You are a senior research advisor for {get_user_description(cfg)} "
+            f"working on AI/deep learning. "
             "You write insightful monthly analysis with strategic depth. "
             "Use markdown formatting. Be direct, specific, and constructive.\n\n"
             "IMPORTANT phase meanings:\n"

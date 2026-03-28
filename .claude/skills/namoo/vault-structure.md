@@ -1,15 +1,15 @@
 # Vault Structure
 
-Vault root: `/home/yoo/obsidian/Study`
+Vault root: configured via `vault_path` in `config/config.yaml`
 
 ## Discovering Projects
 
-List directory at `/home/yoo/obsidian/Study/Project/`.
+List directory at `<vault_root>/Project/`.
 Each subdirectory (excluding `idea/` and `99. Archive`) is a project.
 Prefer dynamic discovery over hardcoded names.
 
 For a quick machine-readable overview, run:
-`/home/yoo/anaconda3/envs/ai-secretary/bin/namoo-ai dashboard`
+`namoo-ai dashboard`
 
 ## Per-Project File Layout
 

@@ -1,5 +1,16 @@
 # Secrets and personal config
 .env/
+config/config.yaml
+config/interest_profile.md
+config/reading_tracker.json
+
+# Claude Code local settings
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+
+# Namoo daemon (machine-specific)
+.claude/skills/namoo/start.sh
+.claude/skills/namoo/mcp.json
 
 # Python
 __pycache__/

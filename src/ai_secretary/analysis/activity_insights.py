@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ai_secretary.activity import read_activity, summarize_activity
+from ai_secretary.config import get_user_description
 
 
 def generate_weekly_insights(
@@ -42,7 +43,7 @@ def generate_weekly_insights(
 
     context_text = _build_context(entries)
     prompt = (
-        "You are analyzing a PhD student's research activity for the past week. "
+        f"You are analyzing {get_user_description(cfg)}'s research activity for the past week. "
         "Based on the activity log below, provide a brief behavioral analysis.\n\n"
         "Write in markdown with these sections:\n\n"
         "### Work Patterns\n"
@@ -87,7 +88,7 @@ def generate_monthly_insights(
 
     context_text = _build_context(entries)
     prompt = (
-        "You are analyzing a PhD student's research activity for the past month. "
+        f"You are analyzing {get_user_description(cfg)}'s research activity for the past month. "
         "Based on the activity log below, provide a deeper behavioral analysis.\n\n"
         "The log includes their actual messages and AI responses — use these to "
         "understand HOW they think, not just WHAT they did.\n\n"

@@ -25,6 +25,64 @@ namoo-ai reads your vault (projects, papers, reflections, reading lists)
         +---> Research chat   — Socratic dialogue about your project
 ```
 
+## LLM Compatibility
+
+This project uses LLMs at two separate layers. They are independent — you can mix and match.
+
+### API layer (paper search, summarization, analysis)
+
+Configured per role in `config/config.yaml`. Three providers supported:
+
+| Provider | Models | API key required |
+|----------|--------|-----------------|
+| **Gemini** | gemini-2.0-flash, etc. | Yes (`secrets.yaml` or `GEMINI_API_KEY`) |
+| **OpenAI** | gpt-4o, gpt-4o-mini, etc. | Yes (`secrets.yaml` or `OPENAI_API_KEY`) |
+| **Ollama** | Any local model (gemma3, qwen, llama, etc.) | No (runs locally) |
+
+You assign each of the 6 roles (searcher, summarizer, connector, thinker, evaluator, context_builder) to any provider + model. For example, Gemini for cheap/fast roles and Ollama with Qwen for deeper analysis.
+
+### CLI layer (AI insights in reports, interactive chat)
+
+Used for report AI sections and `namoo-ai chat`. Configurable via `report_backend` in `config/config.yaml`:
+
+| CLI tool | Report insights | Interactive chat | Evaluate mode |
+|----------|:--------------:|:----------------:|:-------------:|
+| **Claude Code** (`claude`) | ✓ (default) | ✓ | ✓ |
+| **Codex CLI** (`codex`) | ✓ | ✓ | ✓ |
+| **Gemini CLI** (`gemini`) | ✓ | ✓ | ✓ |
+
+To switch the report backend (e.g., to Codex), add to `config/config.yaml`:
+
+```yaml
+chat:
+  report_backend: codex    # "claude", "codex", or "gemini"
+```
+
+Reports still work without any CLI tool — you just won't get the AI insight sections (use `--no-ai`).
+
+### Daemon layer (always-on secretary)
+
+The Namoo daemon is **Claude Code only** — it relies on Claude Code skills, CronCreate, MCP server integration, and the Discord plugin. There is no alternative runtime for the daemon.
+
+### Summary
+
+| Feature | Gemini API | OpenAI API | Ollama | Claude CLI | Codex CLI | Gemini CLI |
+|---------|:----------:|:----------:|:------:|:----------:|:---------:|:----------:|
+| Paper search & scoring | ✓ | ✓ | ✓ | | | |
+| Paper summarization | ✓ | ✓ | ✓ | | | |
+| Analysis pipeline | ✓ | ✓ | ✓ | | | |
+| Report AI insights | | | | ✓ | ✓ | ✓ |
+| Interactive chat | | | | ✓ | ✓ | ✓ |
+| Evaluate mode (dual-AI) | | | | ✓ | ✓ | ✓ |
+| Behavioral insights | | | ✓ | | | |
+| Namoo daemon | | | | ✓ | | |
+
+## Setup
+
+**Using an AI agent?** Follow the [AI Agent Setup Guide](ai_autosetup_guide.md) — it walks any AI assistant (Claude, ChatGPT, Codex) through interactive setup with decision points for your preferences.
+
+**Setting up manually?** Continue below.
+
 ## Minimal Setup (get your first report in 5 minutes)
 
 ```bash
@@ -52,19 +110,32 @@ That's it. You now have a daily report in `<vault>/1. Report/1.Daily/`. Open it 
 
 ### What `--no-ai` means
 
-Reports have two layers: **data** (deadlines, tasks, papers) and **AI insights** (priorities, risk analysis, advisor feedback). The `--no-ai` flag skips the AI layer, which requires Claude Code CLI. Remove it once you have `claude` installed.
+Reports have two layers: **data** (deadlines, tasks, papers) and **AI insights** (priorities, risk analysis, advisor feedback). The `--no-ai` flag skips the AI layer, which requires a CLI tool (Claude Code, Codex CLI, or Gemini CLI). Remove it once you have one installed.
 
 ## Progressive Setup
 
 Each integration adds more data to your reports. Set them up in any order.
 
-### 1. Claude Code (AI insights in reports)
+### 1. CLI tool for AI insights in reports
+
+Install **one** of these CLI tools:
+
+| CLI tool | Install |
+|----------|---------|
+| Claude Code (`claude`) | [docs.anthropic.com](https://docs.anthropic.com/en/docs/claude-code) |
+| Codex CLI (`codex`) | `npm install -g @openai/codex` |
+| Gemini CLI (`gemini`) | `npm install -g @google/gemini-cli` |
+
+Then set it in `config/config.yaml` (defaults to `claude`):
+
+```yaml
+chat:
+  report_backend: claude   # or "codex" or "gemini"
+```
+
+Now reports include AI-generated insights:
 
 ```bash
-# Install: https://docs.anthropic.com/en/docs/claude-code
-claude --version
-
-# Now reports include AI-generated insights:
 namoo-ai report daily            # without --no-ai
 ```
 
@@ -187,15 +258,15 @@ Reports pull data from multiple sources. Missing integrations are silently skipp
 
 | Data source | Daily | Weekly | Monthly | Setup needed |
 |-------------|:-----:|:------:|:-------:|-------------|
-| Vault projects (phase, deadlines, papers) | x | x | x | `namoo-ai init` |
-| TickTick tasks (overdue, due today, open) | x | x | x | `namoo-ai ticktick setup` |
-| TickTick focus time (heatmap, distribution) | | x | x | username/password in ticktick.json |
-| Google Calendar (events, free slots) | x | x | | `gws auth setup` |
-| Vault reading list | x | x | x | `namoo-ai report reading-list` |
-| Vault reflections (yesterday/this week/month) | x | x | x | Write in the Reflection section of reports |
-| Project file changes | | x | x | Just use your vault |
-| Claude CLI (AI insights, advisor feedback) | x | x | x | Install Claude Code |
-| Activity logs (behavioral/growth insights) | | x | x | Ollama (optional) |
+| Vault projects (phase, deadlines, papers) | ✓ | ✓ | ✓ | `namoo-ai init` |
+| TickTick tasks (overdue, due today, open) | ✓ | ✓ | ✓ | `namoo-ai ticktick setup` |
+| TickTick focus time (heatmap, distribution) | | ✓ | ✓ | username/password in ticktick.json |
+| Google Calendar (events, free slots) | ✓ | ✓ | | `gws auth setup` |
+| Vault reading list | ✓ | ✓ | ✓ | `namoo-ai report reading-list` |
+| Vault reflections (yesterday/this week/month) | ✓ | ✓ | ✓ | Write in the Reflection section of reports |
+| Project file changes | | ✓ | ✓ | Just use your vault |
+| CLI backend (AI insights, advisor feedback) | ✓ | ✓ | ✓ | Claude Code, Codex CLI, or Gemini CLI |
+| Activity logs (behavioral/growth insights) | | ✓ | ✓ | Ollama (optional) |
 
 ## Namoo Daemon (Always-On Secretary)
 
@@ -274,7 +345,8 @@ Two config files, merged at runtime:
 
 | File | Tracked | Contents |
 |------|---------|----------|
-| `config/config.yaml` | Yes | Vault path, LLM roles/models, ArXiv settings, projects, interests |
+| `config/config.yaml` | No (gitignored) | Vault path, LLM roles/models, ArXiv settings, projects, interests |
+| `config/config.example.yaml` | Yes | Annotated template — copy to `config.yaml` and customize |
 | `.env/secrets.yaml` | No (gitignored) | API keys only |
 
 Environment variables `GEMINI_API_KEY` and `OPENAI_API_KEY` work as fallback for API keys.

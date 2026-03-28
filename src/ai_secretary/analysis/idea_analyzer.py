@@ -5,6 +5,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from ai_secretary.config import get_user_description
 from ai_secretary.analysis.prompts import (
     ANALYSIS_CRITIQUE_PROMPT,
     ANALYSIS_CRITIQUE_TOUGH_PROMPT,
@@ -1177,6 +1178,7 @@ def analyze_idea(
         reference_context=reference_context,
         open_questions=open_questions or "(no open questions tracked yet)",
         paper_links=paper_links,
+        user_description=get_user_description(cfg) if cfg is not None else "a researcher",
     )
     # Append critique + evidence context
     step8_prompt += f"\n\nADDITIONAL CONTEXT - KEY WEAKNESSES IDENTIFIED:\n{critique_context}"
@@ -1369,6 +1371,7 @@ def analyze_idea_multimodel(
         "open_questions": open_questions or "(no open questions tracked yet)",
         "user_guidance_section": "",
         "reviewer_comments": reviewer_comments or "",
+        "user_description": get_user_description(cfg),
         # Filled progressively:
         "formulation": "",
         "critique": "",
@@ -1390,6 +1393,7 @@ def analyze_idea_multimodel(
     mode_extra = MODE_SYSTEM_EXTRAS.get(feedback_mode, "")
     system_content = MULTIMODEL_CLAUDE_SYSTEM.format(
         tough_extra=MULTIMODEL_CLAUDE_SYSTEM_TOUGH_EXTRA if tough else mode_extra,
+        user_description=get_user_description(cfg),
     )
     tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False)
     tmp.write(system_content)

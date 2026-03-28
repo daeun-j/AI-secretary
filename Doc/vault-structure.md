@@ -1,7 +1,6 @@
 # Obsidian Vault Structure
 
-Root: configured in `~/.ai-secretary/config.yaml` as `vault_path`
-Currently: `/home/yoo/obsidian/Study` (rclone mount from Google Drive)
+Root: configured in `config/config.yaml` as `vault_path`
 
 ## Directory Layout
 

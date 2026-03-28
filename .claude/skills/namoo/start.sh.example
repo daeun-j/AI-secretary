@@ -1,12 +1,12 @@
 #!/bin/bash
 # Namoo — start Claude Code daemon in tmux with Discord
-# Launches from project root so .claude/skills/ are auto-discovered.
+# Copy this to start.sh and customize paths for your system.
 SESSION="namoo"
-CLAUDE="/home/yoo/.local/bin/claude"
-PROJECT="/home/yoo/project/AI-secretary"
+CLAUDE="$HOME/.local/bin/claude"
+PROJECT="$HOME/project/AI-secretary"
 
-export PATH="/home/yoo/.local/bin:/home/yoo/anaconda3/envs/ai-secretary/bin:/home/yoo/.nvm/versions/node/v24.13.0/bin:/usr/local/bin:/usr/bin:/bin"
-export HOME="/home/yoo"
+export PATH="$HOME/.local/bin:$HOME/anaconda3/envs/ai-secretary/bin:$HOME/.nvm/versions/node/v24.13.0/bin:/usr/local/bin:/usr/bin:/bin"
+export HOME="$HOME"
 
 # Kill any existing session
 tmux kill-session -t "$SESSION" 2>/dev/null

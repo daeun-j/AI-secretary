@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from ai_secretary.config import get_user_description
+
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 INTEREST_PROFILE_PATH = _PROJECT_ROOT / "config" / "interest_profile.md"
@@ -672,6 +674,7 @@ def generate_reading_list(
     working_dir: Path,
     project_phases: dict[str, str] | None = None,
     interest_keywords: dict[str, list[str]] | None = None,
+    cfg=None,
 ) -> str:
     """Generate a weekly reading list using the interest profile + Claude CLI web search.
 
@@ -887,7 +890,7 @@ At the end, include:
 """
 
     system_content = (
-        "You are a research paper recommendation system for a PhD student. "
+        f"You are a research paper recommendation system for {get_user_description(cfg) if cfg is not None else 'a researcher'}. "
         "Use your web search tools to find REAL papers. "
         "Never fabricate paper titles, authors, or ArXiv IDs. "
         "If web search returns no results for a topic, say so honestly."

@@ -65,9 +65,9 @@ When user sends an arxiv link (or any paper URL):
    ```
    Filename: `{year}_{title}.md` (sanitize `<>:"/\|?*` from title, keep spaces).
 4. **Path rules**: The user specifies where to save. Write exactly to that path
-   under the vault root (`/home/yoo/obsidian/Study/`). If the user says
+   under the vault root. If the user says
    "save at Annotations/Diffusion/Theory", write to
-   `/home/yoo/obsidian/Study/Annotations/Diffusion/Theory/<filename>.md`.
+   `<vault_root>/Annotations/Diffusion/Theory/<filename>.md`.
    If the path is ambiguous or you're unsure, ask the user with numbered options.
    NEVER guess or infer a path that wasn't given.
 5. Tell the user what was saved and where.
@@ -91,7 +91,7 @@ download first, then process with the appropriate tool.
 ## Status Check
 
 "What's going on with my research?"
-1. List project directories under `/home/yoo/obsidian/Study/Project/`
+1. List project directories under `<vault_root>/Project/`
 2. For each project, read `1. AI_Context.md` (if it exists)
 3. Read latest daily report from `1. Report/1.Daily/`
 4. Synthesize into a brief status update
@@ -122,7 +122,7 @@ download first, then process with the appropriate tool.
 ## Analysis Request
 
 "Analyze my [project] idea"
-1. Run via Bash: `/home/yoo/anaconda3/envs/ai-secretary/bin/namoo-ai analyze -p <PROJECT>`
+1. Run via Bash: `namoo-ai analyze -p <PROJECT>`
    - Add `--deep` for deep analysis with evidence gathering
    - Add `--tough` for NeurIPS-level adversarial critique
    - Add `--mode <MODE>` to skip interactive selection (explore/formulate/stress-test/pre-submit/post-review)

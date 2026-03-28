@@ -1,4 +1,4 @@
-"""Chat backend abstraction — API, Gemini CLI, and Claude CLI."""
+"""Chat backend abstraction — API, Gemini CLI, Claude CLI, and Codex CLI."""
 from __future__ import annotations
 
 import json
@@ -19,6 +19,7 @@ class BackendType(Enum):
     API = "api"
     GEMINI = "gemini"
     CLAUDE = "claude"
+    CODEX = "codex"
 
 
 @dataclass
@@ -313,6 +314,152 @@ class ClaudeCLIBackend(ChatBackend):
 
 
 # ---------------------------------------------------------------------------
+# Codex CLI backend
+# ---------------------------------------------------------------------------
+
+class CodexCLIBackend(ChatBackend):
+    """Backend using the OpenAI ``codex`` CLI.
+
+    Uses ``codex exec`` for non-interactive mode with ``--json`` for JSONL
+    output. System prompt is passed via ``-c instructions="..."``.
+    """
+
+    name = "Codex"
+
+    def __init__(self, approval_mode: str = "full-auto") -> None:
+        self.approval_mode = approval_mode
+
+    def is_available(self) -> bool:
+        return shutil.which("codex") is not None
+
+    def build_interactive_cmd(
+        self,
+        system_prompt_path: Path,
+        working_dir: Path,
+    ) -> list[str]:
+        cmd = ["codex"]
+        if system_prompt_path and system_prompt_path.exists():
+            instructions = system_prompt_path.read_text(encoding="utf-8")
+            cmd += ["-c", f"instructions={instructions}"]
+        return cmd
+
+    def get_env(self, system_prompt_path: Path) -> dict[str, str]:
+        return os.environ.copy()
+
+    def send_message(
+        self,
+        prompt: str,
+        system_prompt_path: Path,
+        working_dir: Path,
+        session_id: str | None = None,
+        timeout: int = 900,
+        max_retries: int = 3,
+    ) -> CLIResponse:
+        cmd = ["codex", "exec", "--json"]
+        if self.approval_mode:
+            cmd += [f"--{self.approval_mode}"]
+
+        # System prompt via -c instructions="..."
+        if system_prompt_path and system_prompt_path.exists():
+            instructions = system_prompt_path.read_text(encoding="utf-8")
+            cmd += ["-c", f"instructions={instructions}"]
+
+        # Session resume
+        if session_id:
+            cmd += ["resume", session_id]
+            cmd.append(prompt)
+        else:
+            cmd.append(prompt)
+
+        for attempt in range(max_retries):
+            result = subprocess.run(
+                cmd, capture_output=True, text=True,
+                cwd=working_dir, timeout=timeout,
+            )
+            response = self._parse_response(result)
+
+            # Retry on transient errors
+            if response.content and (
+                "rate" in response.content.lower()
+                or "overloaded" in response.content.lower()
+                or "server error" in response.content.lower()
+            ):
+                if attempt < max_retries - 1:
+                    wait = 2 ** (attempt + 1)
+                    logger.warning(
+                        "Codex CLI returned error (attempt %d/%d), "
+                        "retrying in %ds...",
+                        attempt + 1, max_retries, wait,
+                    )
+                    time.sleep(wait)
+                    continue
+            return response
+
+        return response  # return last attempt's response
+
+    @staticmethod
+    def _parse_response(result: subprocess.CompletedProcess) -> CLIResponse:
+        """Parse Codex CLI JSONL output.
+
+        Output is JSONL (one JSON object per line). We look for:
+        - ``type=item.completed`` with ``item.type=agent_message`` for text
+        - ``type=turn.completed`` for usage stats
+        - ``type=thread.started`` for session/thread ID
+        """
+        text = result.stdout.strip()
+        if not text:
+            return CLIResponse(
+                content=result.stderr.strip() or "(no response)",
+            )
+
+        thread_id = ""
+        assistant_texts: list[str] = []
+        input_tokens = 0
+        output_tokens = 0
+
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            event_type = event.get("type", "")
+
+            if event_type == "thread.started":
+                thread_id = event.get("thread_id", "")
+
+            elif event_type in ("item.completed", "item.updated"):
+                item = event.get("item", {})
+                if item.get("type") == "agent_message":
+                    msg_text = item.get("text", "")
+                    if msg_text:
+                        assistant_texts.append(msg_text)
+
+            elif event_type == "turn.completed":
+                usage = event.get("usage", {})
+                input_tokens = usage.get("input_tokens", 0)
+                output_tokens = usage.get("output_tokens", 0)
+
+            elif event_type == "turn.failed":
+                error = event.get("error", {})
+                error_msg = error.get("message", "") if isinstance(error, dict) else str(error)
+                if error_msg:
+                    return CLIResponse(content=f"(codex error: {error_msg})")
+
+        content = "\n\n".join(assistant_texts) if assistant_texts else "(no response)"
+        return CLIResponse(
+            content=content,
+            session_id=thread_id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            raw_json={},
+        )
+
+
+# ---------------------------------------------------------------------------
 # API backend (wraps LLMRouter for use in evaluate mode)
 # ---------------------------------------------------------------------------
 
@@ -377,7 +524,7 @@ def create_backend(backend_type: str, cfg=None, router=None) -> ChatBackend:
     """Create a chat backend from type string.
 
     Args:
-        backend_type: One of "api", "gemini", "claude".
+        backend_type: One of "api", "gemini", "claude", "codex".
         cfg: Optional Config object for backend-specific settings.
         router: LLMRouter instance (required for "api" backend).
     """
@@ -392,6 +539,11 @@ def create_backend(backend_type: str, cfg=None, router=None) -> ChatBackend:
         if cfg and hasattr(cfg, "chat"):
             tools = getattr(cfg.chat, "claude_tools", None)
         return ClaudeCLIBackend(tools=tools)
+    elif bt == "codex":
+        approval = "full-auto"
+        if cfg and hasattr(cfg, "chat"):
+            approval = getattr(cfg.chat, "codex_approval_mode", "full-auto")
+        return CodexCLIBackend(approval_mode=approval)
     elif bt == "api":
         if router is None:
             raise ValueError("API backend requires a router instance")

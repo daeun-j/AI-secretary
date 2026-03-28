@@ -66,13 +66,15 @@ class OutputConfig(BaseModel):
 
 class ChatConfig(BaseModel):
     """Configuration for chat backends."""
-    default_backend: str = "claude"       # "api", "gemini", "claude"
+    default_backend: str = "claude"       # "api", "gemini", "claude", "codex"
+    report_backend: str = "claude"        # CLI backend for AI insights in reports
     evaluate_primary: str = "claude"      # answerer in evaluate mode
     evaluate_secondary: str = "api"       # critic in evaluate mode
     claude_tools: list[str] = Field(
         default_factory=lambda: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep"]
     )
     gemini_approval_mode: str = "yolo"    # auto-approve tools in Gemini CLI
+    codex_approval_mode: str = "full-auto"  # auto-approve tools in Codex CLI
 
 
 class ScheduleConfig(BaseModel):
@@ -95,6 +97,8 @@ class InterestConfig(BaseModel):
 class Config(BaseModel):
     vault_path: str
     vault_name: str | None = None  # obsidian-cli vault name (e.g., "Study")
+    user_description: str = ""
+    calendar_ids: list[str] = Field(default_factory=lambda: ["primary"])
     api_keys: APIKeys = Field(default_factory=APIKeys)
     roles: dict[str, RoleConfig] = Field(default_factory=lambda: dict(DEFAULT_ROLES))
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
@@ -120,6 +124,11 @@ class Config(BaseModel):
     @classmethod
     def expand_vault_path(cls, v: str) -> str:
         return str(Path(v).expanduser().resolve())
+
+
+def get_user_description(config: Config) -> str:
+    """Return user description from config, or 'a researcher' as default."""
+    return config.user_description or "a researcher"
 
 
 def load_config(path: Path | None = None) -> Config:

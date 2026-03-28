@@ -51,16 +51,16 @@ def get_upcoming_events(days: int = 7) -> list[dict]:
     return _fetch_events(start, end)
 
 
-_CALENDAR_IDS = [
-    "primary",
-    "yoosj@umd.edu",
-    "REDACTED_CALENDAR_ID",  # 애플 캘린더
-]
-
-
 def _get_calendar_ids() -> list[str]:
-    """Return the list of calendar IDs to fetch events from."""
-    return _CALENDAR_IDS
+    """Return calendar IDs from config, falling back to ['primary']."""
+    try:
+        from ai_secretary.config import load_config
+        cfg = load_config()
+        if cfg.calendar_ids:
+            return cfg.calendar_ids
+    except Exception:
+        pass
+    return ["primary"]
 
 
 def _fetch_events(time_min: str, time_max: str) -> list[dict]:

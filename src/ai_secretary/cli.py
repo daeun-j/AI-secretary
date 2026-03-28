@@ -9,7 +9,7 @@ from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from ai_secretary.config import DEFAULT_CONFIG_PATH, Config, ProjectConfig, init_config, load_config, save_config
+from ai_secretary.config import DEFAULT_CONFIG_PATH, Config, ProjectConfig, init_config, load_config, save_config, get_user_description
 
 console = Console()
 
@@ -854,6 +854,7 @@ def report_reading_list(ctx):
         backend, vault_path,
         project_phases=project_phases,
         interest_keywords=interest_keywords,
+        cfg=cfg,
     )
 
     # Write to vault
@@ -2412,7 +2413,7 @@ def _load_reference_md(
 
 
 IDEA_DEVELOP_SYSTEM_PROMPT = """\
-You are an adversarial research advisor helping a PhD student develop a raw research idea \
+You are an adversarial research advisor helping {user_description} develop a raw research idea \
 into a concrete research project.
 
 Your job is to stress-test the idea, find gaps, and help strengthen it until it's ready \
@@ -2432,7 +2433,7 @@ OPEN QUESTIONS FROM THIS IDEA:
 
 GUIDELINES:
 - Challenge assumptions vigorously. Ask "why?" and "what if not?"
-- When the student describes a vague approach, demand specifics
+- When the researcher describes a vague approach, demand specifics
 - Decompose complex ideas into sub-problems
 - Suggest specific papers from the digests that could inform the idea
 - Reference papers using [[wikilinks]] when relevant
@@ -2452,7 +2453,7 @@ GUIDELINES:
 
 
 CHAT_SYSTEM_PROMPT = """\
-You are an AI research advisor having a casual conversation with a PhD student. You have deep context about their project loaded below.
+You are an AI research advisor having a casual conversation with {user_description}. You have deep context about their project loaded below.
 
 PROJECT: {project_name}
 
@@ -2626,8 +2627,8 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             ai_context=ai_context or "(not yet generated — run 'memory update' first)",
             project_tracker=tracker_text,
             reference_md=ref_text,
-
             open_questions=questions_text,
+            user_description=get_user_description(cfg),
         )
         mode_label = f"[dim]Role: {role}[/dim]"
 
@@ -2857,8 +2858,8 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                         ai_context=ai_context or "(not yet generated)",
                         project_tracker=tracker_text,
                         reference_md=ref_text,
-            
                         open_questions=questions_text,
+                        user_description=get_user_description(cfg),
                     )
                 console.print("  [dim]Context refreshed.[/dim]")
                 continue
@@ -4480,6 +4481,7 @@ def idea_develop(ctx, name, role, backend):
         interest_digests=interest_digests,
         annotations=annotation_text,
         open_questions=idea_questions_text,
+        user_description=get_user_description(cfg),
     )
 
     console.print(f"\n[bold cyan]Idea Development Session: {name}[/bold cyan]")
@@ -4635,6 +4637,7 @@ def idea_develop(ctx, name, role, backend):
                     interest_digests=interest_digests,
                     annotations=annotation_text,
                     open_questions=idea_questions_text,
+                    user_description=get_user_description(cfg),
                 )
                 console.print("[dim]Context refreshed.[/dim]")
             except Exception as e:

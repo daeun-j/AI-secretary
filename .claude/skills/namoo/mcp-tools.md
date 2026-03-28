@@ -38,7 +38,7 @@ Config: `.claude/skills/namoo/mcp.json`
 ## Analysis
 
 For project analysis, use the CLI directly (multi-model Gemini Pro + Claude pipeline):
-`/home/yoo/anaconda3/envs/ai-secretary/bin/namoo-ai analyze -p <PROJECT> [--deep] [--mode stress-test]`
+`namoo-ai analyze -p <PROJECT> [--deep] [--mode stress-test]`
 
 | Tool | Args | Description |
 |------|------|-------------|

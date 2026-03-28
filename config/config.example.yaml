@@ -1,0 +1,66 @@
+# AI Secretary Configuration
+# Copy this file to config.yaml and customize for your setup.
+
+# Path to your Obsidian vault
+vault_path: ~/obsidian/MyVault
+
+# Short description of the user (used in LLM prompts).
+# Leave blank to default to "a researcher".
+user_description: ""
+
+# Google Calendar IDs to fetch events from.
+# "primary" is your default Google Calendar.
+calendar_ids:
+  - primary
+
+roles:
+  searcher:
+    provider: ollama
+    model: qwen3:latest
+    persona: searcher.md
+    temperature: 0.1
+  summarizer:
+    provider: ollama
+    model: qwen3:latest
+    persona: summarizer.md
+    temperature: 0.3
+  connector:
+    provider: ollama
+    model: qwen3:latest
+    persona: connector.md
+    temperature: 0.4
+  thinker:
+    provider: gemini
+    model: gemini-2.5-pro
+    persona: thinker.md
+    temperature: 0.5
+  evaluator:
+    provider: gemini
+    model: gemini-2.5-pro
+    persona: evaluator.md
+    temperature: 0.3
+  context_builder:
+    provider: ollama
+    model: qwen3:latest
+    persona: context_builder.md
+    temperature: 0.3
+arxiv:
+  default_categories:
+    - cs.CV
+    - cs.AI
+    - cs.LG
+  search_window_days: 7
+  max_results_per_project: 20
+  relevance_threshold: 6
+  search_sources:
+    - arxiv
+    - scholar
+projects: {}
+interests: {}
+output:
+  arxiv_digest_folder: ArXiv_Digest
+  analysis_folder: AI_Analysis
+  context_file: 1. AI_Context.md
+schedule:
+  papers_search: monday 09:00
+  idea_analysis: null

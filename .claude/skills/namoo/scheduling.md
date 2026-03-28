@@ -83,5 +83,5 @@ Namoo cron refresh. List current crons (CronList). Re-register all 5 scheduled t
 **CronCreate prompt**:
 
 ```
-Namoo health check. Verify vault is mounted: check /home/yoo/obsidian/Study/Project/ dir exists. If missing, send Discord alert. List active crons (CronList) and verify all 5 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
+Namoo health check. Verify vault is mounted: read vault_path from config/config.yaml and check <vault_path>/Project/ dir exists. If missing, send Discord alert. List active crons (CronList) and verify all 5 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
 ```
