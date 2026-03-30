@@ -59,3 +59,9 @@ No MCP tools needed.
 | Tool | Args | Description |
 |------|------|-------------|
 | `log_reflection(text, type?)` | text + daily/weekly/monthly | Append to report's ## Reflection section |
+
+## Behavioral Profile
+
+| Tool | Args | Description |
+|------|------|-------------|
+| `behavioral_profile(action?)` | "show" / "update" / "regenerate" | View, incrementally update (7d, qwen3), or full rebuild (30d, Claude CLI) the persistent behavioral profile |

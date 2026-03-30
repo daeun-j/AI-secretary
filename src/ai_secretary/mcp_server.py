@@ -35,6 +35,7 @@ _TOOL_ACTIVITY_MAP: dict[str, tuple[str, str]] = {
     "config_sync": ("admin", "Synced config"),
     "ticktick_sync": ("admin", "Synced TickTick"),
     "backfill_report_ai": ("report", "Backfilled AI insights for {report_type} report"),
+    "behavioral_profile": ("admin", "Behavioral profile: {action}"),
     "period_report": ("report", "Generated period report {start_date} to {end_date}"),
     "open_questions": ("research_discussion", "Checked open questions for {project_name}"),
 }
@@ -493,17 +494,77 @@ def generate_reading_list() -> str:
     deduplicates against existing vault papers, and saves to the vault.
     This is a long-running operation.
     """
-    from ai_secretary.interests import generate_weekly_reading_list
+    from ai_secretary.chat.backend import create_backend
+    from ai_secretary.interests import (
+        generate_reading_list as _generate_reading_list,
+        load_interest_profile,
+        generate_interest_profile,
+    )
 
     cfg = _get_cfg()
     reader = _get_reader()
+    vault_path = Path(cfg.vault_path)
 
     try:
-        result = generate_weekly_reading_list(cfg, reader)
+        # Build args matching CLI (cli.py:810-858)
+        project_names = [
+            n for n in reader.discover_projects()
+            if n.lower() not in {"idea", "99. archive"}
+        ]
+        project_keywords: dict[str, list[str]] = {}
+        project_deadlines: dict[str, str] = {}
+        project_phases: dict[str, str] = {}
+        for pname in project_names:
+            pcfg = cfg.projects.get(pname)
+            if pcfg:
+                project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
+            try:
+                project = reader.read_project(pname)
+                if project.phase:
+                    project_phases[pname] = project.phase
+                if project.deadline and project.deadline.days_remaining is not None:
+                    days = project.deadline.days_remaining
+                    conf = project.deadline.target_conference or "unknown"
+                    project_deadlines[pname] = f"{conf} in {days}d ({project.deadline.deadline_type})"
+            except Exception:
+                pass
+
+        backend = create_backend("claude", cfg)
+        if not backend.is_available():
+            return json.dumps({"error": "Claude CLI not available"})
+
+        # Generate interest profile if missing
+        if not load_interest_profile():
+            generate_interest_profile(
+                vault_path, project_names, project_keywords, backend, vault_path,
+            )
+
+        interest_keywords: dict[str, list[str]] = {}
+        for iname, icfg in cfg.interests.items():
+            kws = icfg.main_keywords + icfg.extra_keywords
+            if kws:
+                interest_keywords[iname] = kws
+
+        content = _generate_reading_list(
+            vault_path, project_names, project_keywords, project_deadlines,
+            backend, vault_path,
+            project_phases=project_phases,
+            interest_keywords=interest_keywords,
+            cfg=cfg,
+        )
+
+        # Save to vault (matching CLI: cli.py:860-866)
+        now = datetime.now()
+        week_num = now.isocalendar()[1]
+        output_dir = vault_path / "1. Report" / "Reading_List"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / f"{now.strftime('%Y')}-W{week_num:02d}.md"
+        output_path.write_text(content, encoding="utf-8")
+
         _log_tool_activity("generate_reading_list", {})
         return json.dumps({
             "status": "success",
-            "path": str(result.get("path", "")),
+            "path": str(output_path),
         }, indent=2, default=str)
     except Exception as e:
         return json.dumps({"error": str(e), "traceback": traceback.format_exc()})
@@ -705,6 +766,62 @@ def search_vault(query: str, mode: str = "hybrid", max_results: int = 10) -> str
         return json.dumps({"results": [], "message": "No matches found."})
 
     return json.dumps({"query": query, "mode": mode, "results": results}, indent=2, default=str)
+
+
+# ---------------------------------------------------------------------------
+# Behavioral Profile
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def behavioral_profile(action: str = "show") -> str:
+    """View or manage the persistent behavioral profile.
+
+    The behavioral profile accumulates longitudinal patterns about the
+    user's working style, research habits, strengths, and growth areas.
+    It evolves with each weekly/monthly report generation.
+
+    Args:
+        action: One of:
+            "show"       — return current profile text (default)
+            "update"     — incremental update via local LLM (7-day window)
+            "regenerate" — full rebuild via Claude CLI (30-day window)
+    """
+    cfg = _load_config()
+
+    if action == "show":
+        from ai_secretary.analysis.activity_insights import (
+            load_behavioral_profile,
+            BEHAVIORAL_PROFILE_PATH,
+        )
+        text = load_behavioral_profile()
+        if not text:
+            return json.dumps({
+                "status": "empty",
+                "message": "No behavioral profile yet. Use action='regenerate' to create one, "
+                           "or it will be generated automatically on the next report.",
+                "path": str(BEHAVIORAL_PROFILE_PATH),
+            })
+        _log_tool_activity("behavioral_profile", {"action": action})
+        return json.dumps({"status": "ok", "profile": text})
+
+    if action == "update":
+        from ai_secretary.analysis.activity_insights import update_behavioral_profile
+        text = update_behavioral_profile(cfg, days=7)
+        _log_tool_activity("behavioral_profile", {"action": action})
+        if not text:
+            return json.dumps({"status": "error", "message": "Not enough activity data for update."})
+        return json.dumps({"status": "updated", "profile": text})
+
+    if action == "regenerate":
+        from ai_secretary.analysis.activity_insights import generate_behavioral_profile
+        text = generate_behavioral_profile(cfg, days=30)
+        _log_tool_activity("behavioral_profile", {"action": action})
+        if not text:
+            return json.dumps({"status": "error", "message": "Not enough activity data (need 5+ entries in 30 days)."})
+        return json.dumps({"status": "regenerated", "profile": text})
+
+    return json.dumps({"error": f"Unknown action '{action}'. Use: show, update, regenerate"})
 
 
 # ---------------------------------------------------------------------------

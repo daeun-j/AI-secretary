@@ -4,10 +4,9 @@ Register ALL tasks below on session start using CronCreate with `durable: true`.
 
 ## Key Rules for Report Tasks
 
-- **Always** call `generate_report` with `no_ai=true`. You (the daemon) generate
-  AI insights directly — the Claude CLI subprocess is unreliable from cron.
-- After generating a report: read the file, write your own AI insights into it
-  using Edit, then send a brief Discord notification.
+- Call `generate_report` with `no_ai=false` (the default). The Python code
+  generates all AI sections (via Claude CLI subprocess and Ollama) automatically.
+- After generating a report: read the file, then send a brief Discord notification.
 - Include proactive alerts in the Discord notification (see section 4).
 
 ## 1. Daily Report (8:03 AM, every day)
@@ -18,11 +17,10 @@ Register ALL tasks below on session start using CronCreate with `durable: true`.
 
 ```
 Namoo daily report task.
-1. Call generate_report MCP tool with report_type='daily', no_ai=true. Parse result JSON for the report path.
+1. Call generate_report MCP tool with report_type='daily'. Parse result JSON for the report path.
 2. Read the generated report file.
-3. Generate an "## AI Insights" section with: "### Today's Priority" (single focus item considering deadlines, calendar, and task load), "### Suggested Tasks" (3-5 actionable checkbox items considering calendar schedule, approaching deadlines, overdue TickTick tasks, papers to read), "### Warnings" (urgent issues only — deadlines within 3 days, overdue tasks). Insert before "## Reflection" using Edit.
-4. Send a brief Discord summary (5-10 lines): today's schedule highlights, approaching deadlines, top priority, key tasks, and any urgent alerts.
-5. Proactive alerts: check for deadlines within 7 days (read Project/*/2. Project Tracker.md), overdue TickTick tasks (call ticktick_status), missing yesterday's reflection. Include in the Discord message if any.
+3. Send a brief Discord summary (5-10 lines): today's schedule highlights, approaching deadlines, top priority, key tasks, and any urgent alerts.
+4. Proactive alerts: check for deadlines within 7 days (read Project/*/2. Project Tracker.md), overdue TickTick tasks (call ticktick_status), missing yesterday's reflection. Include in the Discord message if any.
 ```
 
 ## 2. Weekly Report + Maintenance (11:03 PM, Sundays)
@@ -33,8 +31,8 @@ Namoo daily report task.
 
 ```
 Namoo weekly report + maintenance task.
-1. Call generate_report MCP tool with report_type='weekly', no_ai=true. Parse result JSON for the report path.
-2. Read the report file. Generate AI sections: "### This Week's Highlights" (accomplishments, progress), "### Areas Needing Attention" (projects falling behind, risks), "### Next Week's Plan" (5-7 concrete tasks). Insert as "## Productivity Analysis" before "## Reflection" using Edit.
+1. Call generate_report MCP tool with report_type='weekly'. Parse result JSON for the report path.
+2. Read the generated report file.
 3. Call generate_reading_list MCP tool.
 4. Call memory_update MCP tool.
 5. Send a brief Discord summary: week highlights, key progress, next week priorities.
@@ -49,8 +47,8 @@ Namoo weekly report + maintenance task.
 
 ```
 Namoo monthly report task. First: check if tomorrow's day == 1 (last day of month). If not, skip entirely and do nothing.
-1. Call generate_report MCP tool with report_type='monthly', no_ai=true. Parse result JSON for the report path.
-2. Read the report file. Generate AI sections: "### Research Progress" (per-project assessment), "### Strategic Assessment" (direction, priorities, risks). Insert before "## Reflection" using Edit.
+1. Call generate_report MCP tool with report_type='monthly'. Parse result JSON for the report path.
+2. Read the generated report file.
 3. Send a brief Discord summary: month highlights, strategic direction, key metrics.
 4. Proactive alerts: deadlines within 7 days, overdue tasks.
 ```

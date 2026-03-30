@@ -1707,6 +1707,16 @@ def _generate_weekly_ai_sections(
             parts.append("\n=== DAILY REFLECTIONS THIS WEEK ===")
             parts.append(reflections)
 
+        # --- Behavioral profile (longitudinal context) ---
+        try:
+            from ai_secretary.analysis.activity_insights import load_behavioral_profile
+            bp_text = load_behavioral_profile()
+            if bp_text:
+                parts.append("\n=== BEHAVIORAL PROFILE (accumulated over time) ===")
+                parts.append(bp_text)
+        except Exception:
+            pass
+
         context_text = "\n".join(parts)
 
         system_content = (
@@ -2110,6 +2120,35 @@ def generate_weekly_report(
     report_path = report_dir / f"{now.strftime('%Y')}-W{week_num:02d}.md"
     report_path.write_text(report_content, encoding="utf-8")
 
+    # Update behavioral profile (incremental, 7-day window)
+    if not no_ai:
+        try:
+            from ai_secretary.analysis.activity_insights import update_behavioral_profile
+            update_behavioral_profile(cfg, days=7)
+        except Exception:
+            pass
+
+    # Update interest profile (incremental, 14-day window)
+    if not no_ai:
+        try:
+            from ai_secretary.interests import update_interest_profile, load_interest_profile
+            from ai_secretary.chat.backend import create_backend
+            if load_interest_profile():
+                _backend = create_backend("claude", cfg)
+                if _backend.is_available():
+                    from ai_secretary.vault.reader import VaultReader
+                    _reader = VaultReader(vault_path)
+                    _project_names = [n for n in _reader.discover_projects()
+                                      if n.lower() not in {"idea", "99. archive"}]
+                    _project_keywords = {}
+                    for pname, pcfg in cfg.projects.items():
+                        _project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
+                    update_interest_profile(
+                        vault_path, _project_names, _project_keywords, _backend, vault_path,
+                    )
+        except Exception:
+            pass
+
     # Summary data
     phase_counts: dict[str, int] = {}
     for d in projects_data:
@@ -2273,6 +2312,16 @@ def _generate_monthly_ai_sections(
         if reflections:
             parts.append("\n=== REFLECTIONS THIS MONTH ===")
             parts.append(reflections)
+
+        # --- Behavioral profile (longitudinal context) ---
+        try:
+            from ai_secretary.analysis.activity_insights import load_behavioral_profile
+            bp_text = load_behavioral_profile()
+            if bp_text:
+                parts.append("\n=== BEHAVIORAL PROFILE (accumulated over time) ===")
+                parts.append(bp_text)
+        except Exception:
+            pass
 
         context_text = "\n".join(parts)
 
@@ -2498,6 +2547,35 @@ def generate_monthly_report(
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / f"{month_str}.md"
     report_path.write_text(report_content, encoding="utf-8")
+
+    # Deep rebuild of behavioral profile (30-day window, Claude CLI)
+    if not no_ai:
+        try:
+            from ai_secretary.analysis.activity_insights import generate_behavioral_profile
+            generate_behavioral_profile(cfg, days=30)
+        except Exception:
+            pass
+
+    # Update interest profile (incremental, 14-day window)
+    if not no_ai:
+        try:
+            from ai_secretary.interests import update_interest_profile, load_interest_profile
+            from ai_secretary.chat.backend import create_backend
+            if load_interest_profile():
+                _backend = create_backend("claude", cfg)
+                if _backend.is_available():
+                    from ai_secretary.vault.reader import VaultReader
+                    _reader = VaultReader(vault_path)
+                    _project_names = [n for n in _reader.discover_projects()
+                                      if n.lower() not in {"idea", "99. archive"}]
+                    _project_keywords = {}
+                    for pname, pcfg in cfg.projects.items():
+                        _project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
+                    update_interest_profile(
+                        vault_path, _project_names, _project_keywords, _backend, vault_path,
+                    )
+        except Exception:
+            pass
 
     # Summary data
     phase_counts: dict[str, int] = {}

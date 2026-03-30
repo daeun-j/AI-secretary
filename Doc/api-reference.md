@@ -91,6 +91,17 @@ All implement `BaseLLM`: `.generate()`, `.generate_chat()`, `.name()`
 Steps: context synthesis → formulation → critique → refined → novelty →
 pivot? → experiments → suggestions. Deep mode adds evidence + verification.
 
+## analysis/activity_insights.py
+
+| Function | Description |
+|----------|-------------|
+| `generate_weekly_insights(cfg, end_date?) -> str` | Weekly behavioral analysis via qwen3/Ollama |
+| `generate_monthly_insights(cfg, end_date?) -> str` | Monthly behavioral analysis via Claude CLI |
+| `load_behavioral_profile() -> str` | Load persistent behavioral profile (or empty string) |
+| `generate_behavioral_profile(cfg, days?) -> str` | Full rebuild from activity logs (default 30 days, Claude CLI) |
+| `update_behavioral_profile(cfg, days?) -> str` | Incremental update (default 7 days, qwen3 for weekly / Claude CLI for longer) |
+| `BEHAVIORAL_PROFILE_PATH` | `config/behavioral_profile.md` (gitignored) |
+
 ## analysis/connections.py
 
 | Function | Description |

@@ -28,6 +28,13 @@ Entry point: `namoo-ai` (or `ai-secretary`)
 | `namoo-ai profile update` | `--full` | Update interest profile (--full for first time) |
 | `namoo-ai profile show` | | Show current interest profile |
 
+## Behavioral Profile
+
+| Command | Options | Description |
+|---------|---------|-------------|
+| `namoo-ai behavior update` | `--full` | Update behavioral profile (--full for full rebuild via Claude CLI) |
+| `namoo-ai behavior show` | | Show current behavioral profile |
+
 ## TickTick
 
 | Command | Options | Description |

@@ -147,14 +147,14 @@ def run_passthrough_mode(
 
         # Log activity
         try:
-            from ai_secretary.activity import log_activity
+            from ai_secretary.activity import log_activity, summarize_response
             log_activity(
-                source=f"cli:chat",
+                source="cli:chat",
                 category="chat",
                 summary=f"Chat turn in {project_name}",
                 project=project_name,
                 user_input=user_input,
-                ai_response=resp.content[:300],
+                ai_response=summarize_response(resp.content),
             )
         except Exception:
             pass

@@ -13,6 +13,37 @@ from typing import Any
 
 from ai_secretary.config import PROJECT_ROOT
 
+
+def summarize_response(text: str) -> str:
+    """Summarize an AI response for activity logging using local qwen3.
+
+    Returns a 1-2 sentence summary. Falls back to truncation if
+    Ollama is unavailable.
+    """
+    if not text or len(text) <= 300:
+        return text
+
+    try:
+        from ai_secretary.llm.ollama_client import OllamaClient
+        client = OllamaClient(model="qwen3:latest")
+        result = client.generate(
+            prompt=(
+                "Summarize this AI assistant response in 1-2 sentences. "
+                "Capture what was discussed/done, not how. Be concise.\n\n"
+                f"{text[:3000]}"
+            ),
+            system_prompt="You are a concise summarizer. Output only the summary, nothing else.",
+            temperature=0.1,
+            max_tokens=150,
+        )
+        summary = result.content.strip()
+        if summary:
+            return summary
+    except Exception:
+        pass
+
+    return text[:500]
+
 ACTIVITY_DIR = PROJECT_ROOT / ".env" / "activity"
 
 # Recognized categories for interaction classification

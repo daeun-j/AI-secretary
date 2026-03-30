@@ -4,6 +4,9 @@ Reads JSONL activity logs and uses LLMs to generate behavioral analysis
 for weekly and monthly reports.
 - Weekly: qwen3 via Ollama (free, local)
 - Monthly: Claude CLI (deeper qualitative analysis)
+
+Also manages a persistent ``behavioral_profile.md`` that accumulates
+longitudinal patterns across weeks/months (analogous to interest_profile.md).
 """
 from __future__ import annotations
 
@@ -14,6 +17,9 @@ from pathlib import Path
 
 from ai_secretary.activity import read_activity, summarize_activity
 from ai_secretary.config import get_user_description
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+BEHAVIORAL_PROFILE_PATH = _PROJECT_ROOT / "config" / "behavioral_profile.md"
 
 
 def generate_weekly_insights(
@@ -111,6 +117,235 @@ def generate_monthly_insights(
     )
 
     return _call_claude_cli(prompt, cfg)
+
+
+# ---------------------------------------------------------------------------
+# Persistent behavioral profile
+# ---------------------------------------------------------------------------
+
+
+def _sync_behavioral_profile_to_vault(vault_path: Path) -> None:
+    """Copy behavioral profile into the vault's Agent/ folder."""
+    dest = vault_path / "Agent" / "behavioral_profile.md"
+    if BEHAVIORAL_PROFILE_PATH.exists():
+        import shutil
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(BEHAVIORAL_PROFILE_PATH, dest)
+        except OSError:
+            pass
+
+
+def load_behavioral_profile() -> str:
+    """Load existing behavioral profile, or return empty string."""
+    if BEHAVIORAL_PROFILE_PATH.exists():
+        try:
+            return BEHAVIORAL_PROFILE_PATH.read_text(encoding="utf-8")
+        except OSError:
+            pass
+    return ""
+
+
+def _build_focus_context(days: int) -> str:
+    """Build a focus time summary from TickTick for behavioral context."""
+    try:
+        from ai_secretary.ticktick import get_focus_data
+
+        now = datetime.now()
+        start_dt = now - timedelta(days=days)
+        start_str = start_dt.strftime("%Y%m%d")
+        end_str = now.strftime("%Y%m%d")
+        focus = get_focus_data(start_date=start_str, end_date=end_str)
+
+        if not focus.get("available") or focus["total_minutes"] == 0:
+            return ""
+
+        parts: list[str] = []
+        total_h = focus["total_minutes"] / 60
+        parts.append(f"Total focus time: {total_h:.1f}h over {days} days ({total_h / max(days, 1):.1f}h/day avg)")
+
+        if focus.get("by_project"):
+            proj_strs = []
+            for proj, mins in sorted(focus["by_project"].items(), key=lambda x: x[1], reverse=True):
+                if mins > 0:
+                    proj_strs.append(f"{proj}: {mins / 60:.1f}h")
+            if proj_strs:
+                parts.append(f"By project: {', '.join(proj_strs[:10])}")
+
+        if focus.get("by_tag"):
+            tag_strs = []
+            for tag, mins in sorted(focus["by_tag"].items(), key=lambda x: x[1], reverse=True):
+                if mins > 0:
+                    tag_strs.append(f"{tag}: {mins / 60:.1f}h")
+            if tag_strs:
+                parts.append(f"By tag: {', '.join(tag_strs[:10])}")
+
+        if focus.get("daily"):
+            nonzero = [d for d in focus["daily"] if d.get("duration", 0) > 0]
+            active_days = len(nonzero)
+            parts.append(f"Active focus days: {active_days}/{days}")
+            if nonzero:
+                durations = [d["duration"] for d in nonzero]
+                parts.append(
+                    f"Session range: {min(durations)}–{max(durations)} min/day"
+                )
+
+        return "\n".join(parts)
+    except Exception:
+        return ""
+
+
+def generate_behavioral_profile(
+    cfg,
+    days: int = 30,
+) -> str:
+    """Generate a fresh behavioral profile from activity logs and focus data.
+
+    Uses Claude CLI to analyze interaction history and TickTick focus time
+    to produce a structured profile of working patterns, strengths, and habits.
+
+    Args:
+        cfg: Application config.
+        days: Look-back window in days (default 30).
+
+    Returns:
+        The generated profile text, or empty string on failure.
+    """
+    entries = read_activity(days=days)
+    if len(entries) < 5:
+        return ""
+
+    context_text = _build_context(entries)
+    focus_text = _build_focus_context(days)
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    focus_section = ""
+    if focus_text:
+        focus_section = f"\n=== FOCUS TIME DATA ({days} days) ===\n{focus_text}\n"
+
+    prompt = f"""\
+Analyze this researcher's interaction history and generate a Behavioral Profile.
+
+{context_text}
+{focus_section}
+Generate a Behavioral Profile in this EXACT format.
+
+# Behavioral Profile
+Last updated: {today}
+
+## Work Patterns
+(When they work, how long sessions last, preferred channels — Discord vs CLI, \
+morning vs evening tendencies, weekday vs weekend patterns. \
+Use focus time data to quantify actual deep work hours and consistency.)
+
+## Research Style
+(How they approach research — depth-first vs breadth-first, how they move between \
+projects, reading-to-writing ratio, how they handle stuck moments)
+
+## Strengths
+(What they consistently do well — quality of questions, follow-through, \
+cross-project connections, use of tools)
+
+## Growth Areas
+(Persistent patterns that could improve — procrastination tendencies, \
+project neglect, shallow vs deep engagement, unbalanced focus)
+
+## Communication Preferences
+(How they interact with the AI secretary — terse vs detailed prompts, \
+preferred response style, what triggers frustration or engagement)
+
+## Active Habits
+(Recurring positive behaviors to reinforce — systematic paper reading, \
+regular reflections, consistent planning, etc.)
+
+Be specific and grounded in the actual data. Every observation should trace \
+to something in the log or focus data. Do not be generic.
+"""
+
+    profile = _call_claude_cli(prompt, cfg)
+    if not profile:
+        profile = _call_ollama(prompt, cfg)
+    if not profile:
+        return ""
+
+    BEHAVIORAL_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    BEHAVIORAL_PROFILE_PATH.write_text(profile, encoding="utf-8")
+
+    vault_path = Path(cfg.vault_path)
+    _sync_behavioral_profile_to_vault(vault_path)
+
+    return profile
+
+
+def update_behavioral_profile(
+    cfg,
+    days: int = 7,
+) -> str:
+    """Incrementally update the behavioral profile from recent activity.
+
+    Like a gradient update: ADD new observations, BOOST confirmed patterns,
+    KEEP everything else, DEMOTE only after extended absence of a pattern.
+
+    Args:
+        cfg: Application config.
+        days: Look-back window for recent activity (default 7).
+
+    Returns:
+        The updated profile text, or empty string on failure.
+    """
+    current_profile = load_behavioral_profile()
+    if not current_profile:
+        return generate_behavioral_profile(cfg, days=30)
+
+    entries = read_activity(days=days)
+    if len(entries) < 3:
+        return current_profile  # Not enough new data to update
+
+    context_text = _build_context(entries)
+    focus_text = _build_focus_context(days)
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    focus_section = ""
+    if focus_text:
+        focus_section = f"\n=== FOCUS TIME DATA (last {days} days) ===\n{focus_text}\n"
+
+    prompt = f"""\
+Update this Behavioral Profile based on recent activity data.
+
+CURRENT PROFILE:
+{current_profile}
+
+RECENT ACTIVITY (last {days} days):
+{context_text}
+{focus_section}
+RULES FOR UPDATING:
+- ADD: New behavioral patterns observed in recent activity (1-2 new items max)
+- BOOST: Patterns confirmed by recent activity (mention more prominently)
+- KEEP: Everything else stays the same
+- DEMOTE: Only if a pattern has had ZERO evidence for 4+ weeks
+- DO NOT dramatically change the profile — this is an incremental update
+- Update "Last updated" date to {today}
+- Preserve the exact section structure
+Output the COMPLETE updated profile in the same format.
+"""
+
+    if days <= 7:
+        updated = _call_ollama(prompt, cfg)
+    else:
+        updated = _call_claude_cli(prompt, cfg)
+        if not updated:
+            updated = _call_ollama(prompt, cfg)
+
+    if not updated:
+        return current_profile
+
+    BEHAVIORAL_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    BEHAVIORAL_PROFILE_PATH.write_text(updated, encoding="utf-8")
+
+    vault_path = Path(cfg.vault_path)
+    _sync_behavioral_profile_to_vault(vault_path)
+
+    return updated
 
 
 # ---------------------------------------------------------------------------

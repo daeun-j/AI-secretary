@@ -922,6 +922,9 @@ def profile_update(ctx, full):
             vault_path, project_names, project_keywords, backend, vault_path,
         )
 
+    mode = "full" if full else "incremental"
+    _log_cli("profile", "admin", f"Updated interest profile ({mode})")
+
     console.print(f"\n[green]Profile saved to:[/green] {INTEREST_PROFILE_PATH}")
     # Show first few lines
     lines = profile_text.strip().split("\n")[:10]
@@ -944,6 +947,70 @@ def profile_show(ctx):
         return
 
     console.print(f"[dim]Profile: {INTEREST_PROFILE_PATH}[/dim]\n")
+    console.print(Markdown(profile_data))
+
+
+@cli.group()
+@click.pass_context
+def behavior(ctx):
+    """Manage behavioral profile."""
+    pass
+
+
+@behavior.command("update")
+@click.option("--full", is_flag=True, help="Full rebuild (not incremental)")
+@click.pass_context
+def behavior_update(ctx, full):
+    """Update behavioral profile from activity logs."""
+    from ai_secretary.analysis.activity_insights import (
+        generate_behavioral_profile,
+        update_behavioral_profile,
+        load_behavioral_profile,
+        BEHAVIORAL_PROFILE_PATH,
+    )
+
+    cfg = _get_config(ctx.obj.get("config_path"))
+
+    console.print("[bold cyan]Updating behavioral profile...[/bold cyan]")
+
+    if full or not load_behavioral_profile():
+        console.print("[dim]Generating fresh profile from activity history (30 days)...[/dim]")
+        profile_text = generate_behavioral_profile(cfg, days=30)
+    else:
+        console.print("[dim]Incremental update from recent activity (7 days)...[/dim]")
+        profile_text = update_behavioral_profile(cfg, days=7)
+
+    if not profile_text:
+        console.print("[yellow]Not enough activity data to generate a profile.[/yellow]")
+        return
+
+    mode = "full" if full else "incremental"
+    _log_cli("behavior", "admin", f"Updated behavioral profile ({mode})")
+
+    console.print(f"\n[green]Profile saved to:[/green] {BEHAVIORAL_PROFILE_PATH}")
+    lines = profile_text.strip().split("\n")[:10]
+    for line in lines:
+        console.print(f"  [dim]{line}[/dim]")
+    if len(profile_text.strip().split("\n")) > 10:
+        console.print(f"  [dim]... ({len(profile_text.strip().split(chr(10)))} lines total)[/dim]")
+
+
+@behavior.command("show")
+@click.pass_context
+def behavior_show(ctx):
+    """Show current behavioral profile."""
+    from ai_secretary.analysis.activity_insights import (
+        load_behavioral_profile,
+        BEHAVIORAL_PROFILE_PATH,
+    )
+    from rich.markdown import Markdown
+
+    profile_data = load_behavioral_profile()
+    if not profile_data:
+        console.print("[yellow]No behavioral profile yet. Run 'behavior update' to generate one.[/yellow]")
+        return
+
+    console.print(f"[dim]Profile: {BEHAVIORAL_PROFILE_PATH}[/dim]\n")
     console.print(Markdown(profile_data))
 
 
@@ -1125,13 +1192,13 @@ PHASE: {project.phase or 'Unknown'}
 KEYWORDS: {', '.join(search_keywords)}
 
 AI CONTEXT (project summary):
-{ai_context[:3000] if ai_context else '(none)'}
+{ai_context if ai_context else '(none)'}
 
 PAPERS ALREADY IN VAULT (do NOT include these):
-{existing_titles[:3000] if existing_titles else '(none)'}
+{existing_titles if existing_titles else '(none)'}
 
 RECENT DIGESTS (avoid repeating these findings):
-{recent_digests[:4000] if recent_digests else '(none)'}
+{recent_digests if recent_digests else '(none)'}
 
 TASK:
 1. Use web search to find 10-20 recent papers (last 3-6 months) from ArXiv, conferences, and preprints
@@ -1648,7 +1715,7 @@ def papers_reference(ctx, project_name, vault_only):
 Organize these vault annotations into a structured Reference.md for the project "{project_name}".
 
 KEYWORDS: {', '.join(search_keywords)}
-EXISTING REFERENCE.MD: {existing_content[:5000] if existing_content else '(none)'}
+EXISTING REFERENCE.MD: {existing_content if existing_content else '(none)'}
 
 VAULT ANNOTATIONS:
 {vault_list}
@@ -1665,16 +1732,16 @@ PHASE: {project.phase or 'Unknown'}
 KEYWORDS: {', '.join(search_keywords)}
 
 AI CONTEXT (project summary):
-{ai_context[:3000] if ai_context else '(none)'}
+{ai_context if ai_context else '(none)'}
 
 INTEREST PROFILE:
-{profile[:2000] if profile else '(none)'}
+{profile if profile else '(none)'}
 
 EXISTING REFERENCE.MD (preserve and extend):
-{existing_content[:5000] if existing_content else '(no existing reference file)'}
+{existing_content if existing_content else '(no existing reference file)'}
 
 PAPERS ALREADY IN VAULT (reference via [[wikilinks]], don't re-search):
-{existing_titles[:3000] if existing_titles else '(none)'}
+{existing_titles if existing_titles else '(none)'}
 
 VAULT ANNOTATIONS RELEVANT TO THIS PROJECT:
 {chr(10).join(vault_entries) if vault_entries else '(none found)'}
@@ -2692,7 +2759,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             secondary_context = prepare_context_file(
                 system_prompt=EVALUATE_SYSTEM_PROMPT.format(
                     project_name=project_name,
-                    ai_context_summary=ai_context[:2000] if ai_context else "(no context)",
+                    ai_context_summary=ai_context if ai_context else "(no context)",
                 ),
                 persona_text="",
                 vault_path=cfg.vault_path,
@@ -2714,7 +2781,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 project_name=project_name,
                 project_path=project.path,
                 vault_path=Path(cfg.vault_path),
-                ai_context_summary=ai_context[:2000] if ai_context else "",
+                ai_context_summary=ai_context if ai_context else "",
                 discussion_folder=cfg.output.discussion_folder,
                 console=console,
             )
@@ -3042,12 +3109,13 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             console.print(Markdown(_latex_to_unicode(assistant_msg)))
             console.print()
 
-            # Log this turn
+            # Log this turn (summarize AI response via local LLM)
+            from ai_secretary.activity import summarize_response
             _log_cli(
                 "chat", "chat", f"Chat turn in {project_name}",
                 project=project_name,
                 user_input=user_input,
-                ai_response=assistant_msg[:300],
+                ai_response=summarize_response(assistant_msg),
             )
 
         except Exception as e:
