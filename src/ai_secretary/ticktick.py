@@ -462,21 +462,29 @@ def get_overdue_tasks() -> list[dict]:
 def get_completed_tasks(days: int = 7) -> list[dict]:
     """Get tasks completed within the last N days.
 
-    Falls back to modifiedTime if completedTime is not available.
+    Uses ``POST /task/completed`` with a JSON body containing ``from``/``to``
+    date range.  The ``/project/{id}/data`` endpoint only returns active tasks.
     """
-    cutoff = datetime.now(tz=timezone.utc) - timedelta(days=days)
-    result: list[dict] = []
-    for task in get_all_tasks(include_completed=True):
-        if task.get("status") != 2:
-            continue
-        ts_str = task.get("completedTime") or task.get("modifiedTime", "")
-        dt = _parse_ticktick_date(ts_str)
-        if dt:
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            if dt >= cutoff:
-                result.append(task)
-    return result
+    now = datetime.now(tz=timezone.utc)
+    cutoff = now - timedelta(days=days)
+
+    from_str = cutoff.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    to_str = now.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+
+    data = _api_post("/task/completed", {"from": from_str, "to": to_str})
+    if not data or not isinstance(data, list):
+        return []
+
+    projects = get_all_projects()
+    project_names = {p["id"]: p.get("name", "") for p in projects}
+
+    for task in data:
+        task["project_name"] = project_names.get(
+            task.get("projectId", ""), "",
+        )
+
+    data.sort(key=lambda t: t.get("completedTime", ""), reverse=True)
+    return data
 
 
 def search_tasks_local(query: str) -> list[dict]:

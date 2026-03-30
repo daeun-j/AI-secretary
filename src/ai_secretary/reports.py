@@ -389,9 +389,7 @@ def gather_ticktick_context(
 def _gather_ticktick_completed(days: int = 7, cutoff_str: str | None = None) -> list[dict]:
     """Gather recently completed TickTick tasks.
 
-    TickTick's Open API does not expose a completed-tasks endpoint,
-    so this is a best-effort scan.  If the API does not support it,
-    returns an empty list.
+    Uses the ``/project/all/completed`` endpoint via ``get_completed_tasks``.
 
     Args:
         days: Look-back window in days (fallback if cutoff_str not provided).
@@ -401,45 +399,26 @@ def _gather_ticktick_completed(days: int = 7, cutoff_str: str | None = None) -> 
         List of completed task dicts, or empty list.
     """
     try:
-        from ai_secretary.ticktick import (
-            is_configured,
-            get_all_projects,
-            get_project_tasks,
-        )
+        from ai_secretary.ticktick import is_configured, get_completed_tasks
 
         if not is_configured():
             return []
 
         if cutoff_str:
-            cutoff = cutoff_str
+            look_back = (datetime.now() - datetime.strptime(cutoff_str, "%Y-%m-%d")).days
+            look_back = max(look_back, 1)
         else:
-            cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
-        projects = get_all_projects()
+            look_back = days
+
+        raw = get_completed_tasks(days=look_back)
         completed: list[dict] = []
-        project_names: dict[str, str] = {
-            p["id"]: p.get("name", "") for p in projects
-        }
-
-        for project in projects:
-            tasks = get_project_tasks(project["id"])
-            for task in tasks:
-                # status == 2 means completed in TickTick
-                if task.get("status", 0) == 2:
-                    completed_date = (
-                        task.get("completedTime", "") or ""
-                    )[:10]
-                    if completed_date and completed_date >= cutoff:
-                        completed.append({
-                            "title": task.get("title", ""),
-                            "completed_date": completed_date,
-                            "project": project_names.get(
-                                task.get("projectId", ""), "",
-                            ),
-                        })
-
-        completed.sort(
-            key=lambda x: x.get("completed_date", ""), reverse=True,
-        )
+        for task in raw:
+            completed_date = (task.get("completedTime", "") or "")[:10]
+            completed.append({
+                "title": task.get("title", ""),
+                "completed_date": completed_date,
+                "project": task.get("project_name", ""),
+            })
         return completed
     except Exception:
         return []
@@ -1686,12 +1665,17 @@ def _generate_weekly_ai_sections(
         if cal_events:
             parts.append("\n=== NEXT WEEK'S CALENDAR ===")
             for e in cal_events:
+                date_str = e.get("start", "")[:10]
+                try:
+                    day_name = datetime.strptime(date_str, "%Y-%m-%d").strftime("%A")
+                except (ValueError, TypeError):
+                    day_name = ""
                 if e["all_day"]:
-                    parts.append(f"- (all day) {e['summary']} [{e.get('start', '')}]")
+                    parts.append(f"- (all day) {e['summary']} [{day_name} {date_str}]")
                 else:
                     parts.append(
                         f"- {e['start_time']}-{e['end_time']} {e['summary']} "
-                        f"[{e.get('start', '')[:10]}]",
+                        f"[{day_name} {date_str}]",
                     )
 
         # --- Reading ---

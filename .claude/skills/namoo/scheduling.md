@@ -23,9 +23,9 @@ Namoo daily report task.
 4. Proactive alerts: check for deadlines within 7 days (read Project/*/2. Project Tracker.md), overdue TickTick tasks (call ticktick_status), missing yesterday's reflection. Include in the Discord message if any.
 ```
 
-## 2. Weekly Report + Maintenance (11:03 PM, Sundays)
+## 2. Weekly Report + Maintenance (9:30 PM, Sundays)
 
-**Cron**: `3 23 * * 0`
+**Cron**: `30 21 * * 0`
 
 **CronCreate prompt**:
 
@@ -39,9 +39,9 @@ Namoo weekly report + maintenance task.
 6. Proactive alerts: deadlines within 7 days, overdue TickTick tasks.
 ```
 
-## 3. Monthly Report (9:00 PM, last day of month)
+## 3. Monthly Report (9:30 PM, last day of month)
 
-**Cron**: `0 21 28-31 * *`
+**Cron**: `30 21 28-31 * *`
 
 **CronCreate prompt**:
 
