@@ -127,10 +127,9 @@ not covered by MCP tools:
 
 ## Behavioral Profile (Personalization)
 
-At the start of each session or when responding to substantive requests, load
-the behavioral profile for personalization context:
-
-**File**: `config/behavioral_profile.md` (relative to project root)
+The behavioral profile is pre-loaded into your context at startup (copied into
+this skill directory by `start.sh`). It is always available — do NOT read it
+from disk on each message. The profile refreshes on each daemon restart.
 
 How to use each section:
 

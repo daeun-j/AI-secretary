@@ -12,6 +12,8 @@ config/reading_tracker.json
 # Namoo daemon (machine-specific)
 .claude/skills/namoo/start.sh
 .claude/skills/namoo/mcp.json
+.claude/skills/namoo/behavioral_profile.md
+.claude/skills/namoo/interest_profile.md
 
 # Python
 __pycache__/
