@@ -147,8 +147,27 @@ def init():
         console.print(f"[yellow]Warning:[/yellow] Path {vault} does not exist yet.")
 
     path = init_config(str(vault))
+
+    # Ask for user description
+    console.print("\n[bold cyan]Optional: Tell us about yourself[/bold cyan]")
+    user_desc = click.prompt(
+        "Brief description (e.g., '4th-year CS PhD student at UMD')",
+        default="",
+        show_default=False,
+    )
+
+    if user_desc:
+        cfg = load_config(path)
+        cfg.user_description = user_desc
+        save_config(cfg, path)
+
     console.print(f"[green]Config created at:[/green] {path}")
     console.print("Edit it to add your API keys and project settings.")
+
+    # Offer to set up research profile
+    if click.confirm("\nSet up your research profile now? (for personalized advice)", default=True):
+        ctx = click.Context(profile_setup)
+        ctx.invoke(profile_setup)
 
 
 @cli.group()
@@ -873,6 +892,121 @@ def report_reading_list(ctx):
     console.print(Markdown(content))
 
 
+_RESEARCH_STATUS_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "research_status.md"
+
+
+def _fetch_scholar_publications(scholar_url: str) -> list[str]:
+    """Fetch publications from Google Scholar URL."""
+    import re
+
+    # Extract user ID from URL
+    match = re.search(r'user=([^&]+)', scholar_url)
+    if not match:
+        return []
+
+    user_id = match.group(1)
+
+    try:
+        from scholarly import scholarly
+        author = scholarly.search_author_id(user_id)
+        author = scholarly.fill(author, sections=['publications'])
+
+        lines = []
+        for pub in author.get('publications', []):
+            bib = pub.get('bib', {})
+            title = bib.get('title', '?')
+            year = bib.get('pub_year', '?')
+            venue = bib.get('citation', '')
+            cited = pub.get('num_citations', 0)
+            # Extract short venue name
+            if venue:
+                short_venue = venue.split(',')[0].strip()
+                lines.append(f"- [{year}] **{title}** | {short_venue} | cited: {cited}")
+            else:
+                lines.append(f"- [{year}] **{title}** | cited: {cited}")
+        return lines
+    except ImportError:
+        return []
+    except Exception:
+        return []
+
+
+def _write_research_status(
+    year: str, university: str, quals: str, graduation: str,
+    advisor: str, meeting_freq: str, career: str,
+    areas: list[str], publications: list[str], scholar_url: str,
+    under_review: str,
+) -> None:
+    """Write research_status.md from questionnaire answers."""
+    from datetime import datetime
+
+    lines = [
+        "# Research Status",
+        f"Last updated: {datetime.now().strftime('%Y-%m-%d')}",
+        "",
+        "## PhD Status",
+    ]
+
+    if year:
+        lines.append(f"- **Year**: {year}")
+    if university:
+        lines.append(f"- **University**: {university}")
+    if quals:
+        lines.append(f"- **Quals**: {quals}")
+    if graduation:
+        lines.append(f"- **Expected graduation**: {graduation}")
+    if advisor:
+        advisor_line = f"- **Advisor**: {advisor}"
+        if meeting_freq:
+            advisor_line += f", meets {meeting_freq}"
+        lines.append(advisor_line)
+    if career:
+        lines.append(f"- **Career goal**: {career}")
+
+    if areas:
+        lines.append("")
+        lines.append("## Research Areas")
+        for area in areas:
+            lines.append(f"- {area}")
+
+    lines.append("")
+    lines.append("## Publication Record")
+
+    if scholar_url:
+        lines.append(f"Source: {scholar_url}")
+        lines.append("")
+
+    if publications:
+        for pub in publications:
+            lines.append(pub)
+    else:
+        lines.append("(No publications added yet. Run `namoo-ai profile setup` to update.)")
+
+    if under_review:
+        lines.append("")
+        lines.append("### Under Review")
+        lines.append(f"- {under_review}")
+
+    lines.append("")
+    lines.append("## Project Maturity")
+    lines.append("(Auto-populated from vault Project/*/2. Project Tracker.md)")
+    lines.append("")
+    lines.append("| Project | Phase | Target | Deadline | Has Code | Has Results | Has Draft |")
+    lines.append("|---------|-------|--------|----------|----------|-------------|-----------|")
+    lines.append("")
+    lines.append("## Update Rules")
+    lines.append("")
+    lines.append("This file has two layers:")
+    lines.append("- **Static sections** (PhD Status, Publication Record): updated manually or when")
+    lines.append("  new publications appear on Google Scholar.")
+    lines.append("- **Dynamic sections** (Project Maturity): Namoo can refresh these by reading")
+    lines.append("  vault `Project/*/2. Project Tracker.md` frontmatter (phase, target_conference,")
+    lines.append("  deadline) during weekly reports.")
+
+    _RESEARCH_STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _RESEARCH_STATUS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 @cli.group()
 @click.pass_context
 def profile(ctx):
@@ -948,6 +1082,84 @@ def profile_show(ctx):
 
     console.print(f"[dim]Profile: {INTEREST_PROFILE_PATH}[/dim]\n")
     console.print(Markdown(profile_data))
+
+
+@profile.command("setup")
+def profile_setup():
+    """Interactive research profile setup."""
+    from rich.panel import Panel
+
+    console.print(Panel("Research Profile Setup", style="bold blue"))
+    console.print("[dim]This builds your research profile so Namoo can give personalized advice.[/dim]")
+    console.print("[dim]All fields are optional — press Enter to skip any question.[/dim]\n")
+
+    # --- PhD Status ---
+    console.print("[bold cyan]== PhD Status ==[/bold cyan]")
+
+    year = click.prompt("What year of your PhD are you in? (e.g., 2nd, 4th)", default="", show_default=False)
+    university = click.prompt("University and department", default="", show_default=False)
+    quals = click.prompt("Quals status (passed / not yet / N/A)", default="", show_default=False)
+    graduation = click.prompt("Expected graduation (e.g., Fall 2027)", default="", show_default=False)
+    advisor = click.prompt("Advisor name", default="", show_default=False)
+    meeting_freq = click.prompt("How often do you meet your advisor? (e.g., weekly)", default="", show_default=False)
+    career = click.prompt("Career goal (academia / industry / undecided)", default="", show_default=False)
+
+    # --- Research Areas ---
+    console.print("\n[bold cyan]== Research Areas ==[/bold cyan]")
+    console.print("[dim]Enter your main research areas, one per line. Empty line to finish.[/dim]")
+
+    areas = []
+    while True:
+        area = click.prompt(f"  Research area {len(areas) + 1}", default="", show_default=False)
+        if not area:
+            break
+        areas.append(area)
+
+    # --- Publications ---
+    console.print("\n[bold cyan]== Publications ==[/bold cyan]")
+    scholar_url = click.prompt("Google Scholar profile URL (optional)", default="", show_default=False)
+
+    publications = []
+    if scholar_url:
+        console.print("[dim]Attempting to fetch publications from Google Scholar...[/dim]")
+        try:
+            pubs = _fetch_scholar_publications(scholar_url)
+            if pubs:
+                publications = pubs
+                console.print(f"[green]Found {len(pubs)} publications.[/green]")
+            else:
+                console.print("[yellow]Could not fetch publications. You can add them manually later.[/yellow]")
+        except Exception:
+            console.print("[yellow]Could not fetch publications. You can add them manually later.[/yellow]")
+
+    # --- Current Projects ---
+    console.print("\n[bold cyan]== Current Projects ==[/bold cyan]")
+
+    # Try to auto-detect from vault
+    try:
+        cfg = _get_config(None)
+        vault = Path(cfg.vault_path)
+        project_dir = vault / "Project"
+        if project_dir.exists():
+            detected = [p.name for p in sorted(project_dir.iterdir())
+                       if p.is_dir() and not p.name.startswith('.') and p.name != 'idea']
+            if detected:
+                console.print(f"[dim]Detected projects from vault: {', '.join(detected)}[/dim]")
+    except Exception:
+        pass
+
+    under_review = click.prompt("Any papers currently under review? (e.g., 'ECCV 2026 - Dance Generation')", default="", show_default=False)
+
+    # --- Build and write the profile ---
+    _write_research_status(
+        year=year, university=university, quals=quals, graduation=graduation,
+        advisor=advisor, meeting_freq=meeting_freq, career=career,
+        areas=areas, publications=publications, scholar_url=scholar_url,
+        under_review=under_review,
+    )
+
+    console.print(f"\n[green]Research profile saved to:[/green] config/research_status.md")
+    console.print("[dim]Namoo will use this to personalize research advice.[/dim]")
 
 
 @cli.group()

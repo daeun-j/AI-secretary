@@ -103,7 +103,10 @@ api_keys:
   gemini: "your-gemini-key"      # free at https://aistudio.google.com/apikey
 EOF
 
-# 4. Generate a report
+# 4. Set up your research profile (optional)
+namoo-ai profile setup            # interactive questionnaire for personalized advice
+
+# 5. Generate a report
 namoo-ai report daily --no-ai    # works without Claude Code installed
 ```
 
@@ -194,7 +197,24 @@ ollama pull gemma3                # or any model
 
 Weekly/monthly reports will include behavioral insights from activity log analysis.
 
-### 6. Optional tools
+### 6. Research profile (personalized advice)
+
+Set up your research profile so Namoo can give PhD-aware, personalized advice:
+
+```bash
+namoo-ai profile setup
+```
+
+The questionnaire asks about:
+- PhD status (year, university, advisor, quals, expected graduation)
+- Career goal (academia / industry)
+- Research areas
+- Publications (auto-fetched from Google Scholar if you provide your profile URL)
+- Papers under review
+
+This creates `config/research_status.md`, which Namoo uses alongside the behavioral and interest profiles to provide contextual research consulting — e.g., prioritizing projects with upcoming deadlines, suggesting next steps based on your publication pipeline.
+
+### 7. Optional tools
 
 | Tool | Purpose | Install |
 |------|---------|---------|
@@ -210,6 +230,8 @@ After setup, your `.env/` directory (gitignored) should contain:
 | `ticktick.json` | `namoo-ai ticktick setup` + manual edit | Task integration + focus time |
 | `ticktick_v2_session.json` | Auto-generated | Focus time (cached session, 24h TTL) |
 | `focus_cache/` | Auto-generated | Cached focus data (6h TTL) |
+
+Additionally, `config/research_status.md` (gitignored) stores your research profile for personalized advice. Create it with `namoo-ai profile setup`.
 
 Verify everything:
 
@@ -249,6 +271,7 @@ namoo-ai ticktick sync           # bidirectional sync with reading list
 # Maintenance
 namoo-ai memory update           # update AI memory context
 namoo-ai profile update          # update interest profile from reading history
+namoo-ai profile setup           # interactive research profile questionnaire
 namoo-ai dashboard               # rich terminal overview of all projects
 namoo-ai config sync             # auto-discover projects from vault folders
 ```
@@ -468,7 +491,7 @@ src/ai_secretary/
   chat/                # interactive chat: backends, context, passthrough, evaluate
 
 .claude/skills/namoo/  # Namoo daemon skill (SKILL.md, scheduling, workflows, MCP config)
-config/                # project config, personas, interest + behavioral profiles
+config/                # project config, personas, interest + behavioral + research profiles
 .env/                  # secrets, TickTick tokens, cache, logs (gitignored)
 Doc/                   # architecture, API reference, CLI reference, MCP tools docs
 ```
