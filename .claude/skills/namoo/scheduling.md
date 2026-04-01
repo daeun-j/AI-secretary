@@ -35,8 +35,9 @@ Namoo weekly report + maintenance task.
 2. Read the generated report file.
 3. Call generate_reading_list MCP tool.
 4. Call memory_update MCP tool.
-5. Send a brief Discord summary: week highlights, key progress, next week priorities.
-6. Proactive alerts: deadlines within 7 days, overdue TickTick tasks.
+5. Refresh behavioral profile: call behavioral_profile MCP tool with action='update'. Then copy the updated profile into the skill directory so it's in context: run `cp config/behavioral_profile.md .claude/skills/namoo/behavioral_profile.md` via Bash.
+6. Send a brief Discord summary: week highlights, key progress, next week priorities.
+7. Proactive alerts: deadlines within 7 days, overdue TickTick tasks.
 ```
 
 ## 3. Monthly Report (9:30 PM, last day of month)
@@ -49,8 +50,9 @@ Namoo weekly report + maintenance task.
 Namoo monthly report task. First: check if tomorrow's day == 1 (last day of month). If not, skip entirely and do nothing.
 1. Call generate_report MCP tool with report_type='monthly'. Parse result JSON for the report path.
 2. Read the generated report file.
-3. Send a brief Discord summary: month highlights, strategic direction, key metrics.
-4. Proactive alerts: deadlines within 7 days, overdue tasks.
+3. Rebuild behavioral profile: call behavioral_profile MCP tool with action='regenerate'. Then copy the updated profile into the skill directory: run `cp config/behavioral_profile.md .claude/skills/namoo/behavioral_profile.md` via Bash.
+4. Send a brief Discord summary: month highlights, strategic direction, key metrics.
+5. Proactive alerts: deadlines within 7 days, overdue tasks.
 ```
 
 ## 4. Proactive Alerts
