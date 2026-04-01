@@ -195,14 +195,153 @@ def _build_focus_context(days: int) -> str:
         return ""
 
 
+def _build_calendar_context(days: int) -> str:
+    """Build a calendar summary for behavioral context."""
+    try:
+        from ai_secretary.calendar import get_upcoming_events, is_available
+
+        if not is_available():
+            return ""
+
+        events = get_upcoming_events(days=days)
+        if not events:
+            return ""
+
+        parts: list[str] = []
+        total_meetings = len(events)
+        parts.append(f"Total meetings/events: {total_meetings} over {days} days")
+
+        # Count meetings per day and calculate hours
+        from collections import defaultdict
+        day_events: dict[str, list[dict]] = defaultdict(list)
+        total_meeting_hours = 0.0
+        for ev in events:
+            start_str = ev.get("start", "")
+            end_str = ev.get("end", "")
+            day_key = start_str[:10] if start_str else "unknown"
+            day_events[day_key].append(ev)
+
+            # Estimate duration if start/end are available
+            if start_str and end_str and not ev.get("all_day"):
+                try:
+                    s = datetime.fromisoformat(start_str)
+                    e = datetime.fromisoformat(end_str)
+                    total_meeting_hours += (e - s).total_seconds() / 3600
+                except (ValueError, TypeError):
+                    pass
+
+        active_days = len(day_events)
+        if active_days > 0:
+            avg_hours = total_meeting_hours / days
+            parts.append(f"Avg meeting hours/day: {avg_hours:.1f}h")
+            meetings_per_day = {d: len(evs) for d, evs in day_events.items()}
+            heavy = [d for d, c in meetings_per_day.items() if c >= 3]
+            free_days = days - active_days
+            if heavy:
+                parts.append(f"Heavy meeting days (3+): {', '.join(sorted(heavy))}")
+            parts.append(f"Meeting-free days: {free_days}/{days}")
+
+        return "\n".join(parts)
+    except Exception:
+        return ""
+
+
+def _build_task_context(days: int) -> str:
+    """Build a task management summary from TickTick for behavioral context."""
+    try:
+        from ai_secretary.ticktick import (
+            get_all_tasks,
+            get_completed_tasks,
+            get_overdue_tasks,
+            is_configured,
+        )
+
+        if not is_configured():
+            return ""
+
+        parts: list[str] = []
+
+        # Active tasks
+        active = get_all_tasks()
+        parts.append(f"Active tasks: {len(active)}")
+
+        # Overdue tasks
+        overdue = get_overdue_tasks()
+        parts.append(f"Overdue tasks: {len(overdue)}")
+        if overdue:
+            now = datetime.now()
+            overdue_details: list[str] = []
+            for t in overdue[:10]:
+                title = t.get("title", "Untitled")
+                due_str = t.get("dueDate", "")
+                days_late = "?"
+                if due_str:
+                    try:
+                        due_dt = datetime.fromisoformat(
+                            due_str.replace("+0000", "+00:00") if "+0000" in due_str else due_str
+                        )
+                        days_late = str((now - due_dt.replace(tzinfo=None)).days)
+                    except (ValueError, TypeError):
+                        pass
+                overdue_details.append(f"  - {title} ({days_late} days overdue)")
+            parts.extend(overdue_details)
+
+        # Completed tasks in window
+        completed = get_completed_tasks(days=days)
+        parts.append(f"Tasks completed (last {days} days): {len(completed)}")
+
+        # Completion velocity
+        if days > 0:
+            velocity = len(completed) / days
+            parts.append(f"Completion velocity: {velocity:.1f} tasks/day")
+
+        return "\n".join(parts)
+    except Exception:
+        return ""
+
+
+def _build_vault_context(days: int) -> str:
+    """Build a reading/annotation summary from the Obsidian vault."""
+    try:
+        from ai_secretary.config import load_config
+        from ai_secretary.interests import scan_recent_annotations
+
+        cfg = load_config()
+        vault_path = Path(cfg.vault_path)
+
+        annotations = scan_recent_annotations(vault_path, days=days)
+        if not annotations:
+            return ""
+
+        parts: list[str] = []
+        parts.append(f"Papers read/annotated (last {days} days): {len(annotations)}")
+
+        # Which folders got new papers (shows topic focus)
+        from collections import Counter
+        folder_counts = Counter(a["folder"] for a in annotations if a.get("folder"))
+        if folder_counts:
+            folder_strs = [f"{f}: {c}" for f, c in folder_counts.most_common(10)]
+            parts.append(f"Topic folders with activity: {', '.join(folder_strs)}")
+
+        # Recent titles for context
+        recent_titles = [a["title"] for a in annotations[:10]]
+        if recent_titles:
+            parts.append(f"Recent papers: {', '.join(recent_titles)}")
+
+        return "\n".join(parts)
+    except Exception:
+        return ""
+
+
 def generate_behavioral_profile(
     cfg,
     days: int = 30,
 ) -> str:
-    """Generate a fresh behavioral profile from activity logs and focus data.
+    """Generate a fresh behavioral profile from all available data sources.
 
-    Uses Claude CLI to analyze interaction history and TickTick focus time
-    to produce a structured profile of working patterns, strengths, and habits.
+    Uses Claude CLI to analyze interaction history, TickTick focus time,
+    calendar data, task state, and vault reading patterns to produce a
+    structured profile of working patterns, strengths, and habits.
 
     Args:
         cfg: Application config.
@@ -217,17 +356,32 @@ def generate_behavioral_profile(
 
     context_text = _build_context(entries)
     focus_text = _build_focus_context(days)
+    calendar_text = _build_calendar_context(days)
+    task_text = _build_task_context(days)
+    vault_text = _build_vault_context(days)
     today = datetime.now().strftime("%Y-%m-%d")
 
     focus_section = ""
     if focus_text:
         focus_section = f"\n=== FOCUS TIME DATA ({days} days) ===\n{focus_text}\n"
 
+    calendar_section = ""
+    if calendar_text:
+        calendar_section = f"\n=== CALENDAR DATA ({days} days) ===\n{calendar_text}\n"
+
+    task_section = ""
+    if task_text:
+        task_section = f"\n=== TASK DATA ({days} days) ===\n{task_text}\n"
+
+    vault_section = ""
+    if vault_text:
+        vault_section = f"\n=== VAULT / READING DATA ({days} days) ===\n{vault_text}\n"
+
     prompt = f"""\
 Analyze this researcher's interaction history and generate a Behavioral Profile.
 
 {context_text}
-{focus_section}
+{focus_section}{calendar_section}{task_section}{vault_section}
 Generate a Behavioral Profile in this EXACT format.
 
 # Behavioral Profile
@@ -236,30 +390,68 @@ Last updated: {today}
 ## Work Patterns
 (When they work, how long sessions last, preferred channels — Discord vs CLI, \
 morning vs evening tendencies, weekday vs weekend patterns. \
-Use focus time data to quantify actual deep work hours and consistency.)
+Use focus time data to quantify actual deep work hours and consistency. \
+Cross-reference with calendar — are meetings fragmenting deep work blocks?)
 
 ## Research Style
 (How they approach research — depth-first vs breadth-first, how they move between \
-projects, reading-to-writing ratio, how they handle stuck moments)
+projects, reading-to-writing ratio, how they handle stuck moments. \
+Cross-reference vault reading patterns with focus time allocation.)
 
 ## Strengths
 (What they consistently do well — quality of questions, follow-through, \
 cross-project connections, use of tools)
 
-## Growth Areas
-(Persistent patterns that could improve — procrastination tendencies, \
-project neglect, shallow vs deep engagement, unbalanced focus)
+## Weaknesses & Coaching Triggers
+(Direct, honest assessment of persistent problem patterns. For EACH weakness, \
+provide a concrete coaching trigger — a specific condition that should prompt \
+the AI secretary to intervene. Format each as:)
+- **[Weakness name]**: [Description grounded in data]
+  → Trigger: [Specific condition and suggested intervention]
+
+(Examples of what to look for: writing avoidance despite heavy reading, \
+project drift/neglect, overdue task accumulation, meeting overload crushing \
+deep work, inconsistent planning, shallow engagement with papers, \
+procrastination patterns visible in timing data)
+
+## Expertise Map
+(Topics where the user is expert vs intermediate vs learning, based on \
+the depth and sophistication of their questions and discussions. \
+This helps the AI secretary calibrate explanation depth per topic.)
+- Expert: [topics where questions show deep knowledge]
+- Intermediate: [topics with solid but not expert engagement]
+- Learning: [topics where questions are foundational]
 
 ## Communication Preferences
 (How they interact with the AI secretary — terse vs detailed prompts, \
-preferred response style, what triggers frustration or engagement)
+preferred response style, what triggers frustration or engagement. \
+Include explanation preferences: do they want equations, analogies, \
+code examples? How technical should responses be by default?)
+
+## Timing Awareness
+(How behavior varies by time of day and day of week. \
+Cross-reference calendar, focus time, and interaction timing to identify: \
+when they do deep work, when they're in meeting mode, when they're winding down. \
+This tells the AI secretary how to calibrate response length and proactivity.)
+
+## Proactive Behavior Rules
+(Based on ALL the data, define 3-5 specific rules for when the AI secretary \
+should proactively intervene vs stay passive. Each rule should specify: \
+the signal pattern, the threshold, and the suggested action. \
+Cross-reference multiple data sources for each rule.)
 
 ## Active Habits
 (Recurring positive behaviors to reinforce — systematic paper reading, \
 regular reflections, consistent planning, etc.)
 
+CRITICAL INSTRUCTION: Cross-reference across data sources. Do NOT just describe \
+each data source separately. The value is in SYNTHESIS — e.g., "heavy meeting \
+weeks correlate with task overdue spikes" or "reading bursts happen on low-meeting \
+days but writing doesn't follow." Every observation should connect 2+ data sources \
+when possible.
+
 Be specific and grounded in the actual data. Every observation should trace \
-to something in the log or focus data. Do not be generic.
+to something in the logs, focus data, calendar, tasks, or vault. Do not be generic.
 """
 
     profile = _call_claude_cli(prompt, cfg)
@@ -303,11 +495,26 @@ def update_behavioral_profile(
 
     context_text = _build_context(entries)
     focus_text = _build_focus_context(days)
+    calendar_text = _build_calendar_context(days)
+    task_text = _build_task_context(days)
+    vault_text = _build_vault_context(days)
     today = datetime.now().strftime("%Y-%m-%d")
 
     focus_section = ""
     if focus_text:
         focus_section = f"\n=== FOCUS TIME DATA (last {days} days) ===\n{focus_text}\n"
+
+    calendar_section = ""
+    if calendar_text:
+        calendar_section = f"\n=== CALENDAR DATA (last {days} days) ===\n{calendar_text}\n"
+
+    task_section = ""
+    if task_text:
+        task_section = f"\n=== TASK DATA (last {days} days) ===\n{task_text}\n"
+
+    vault_section = ""
+    if vault_text:
+        vault_section = f"\n=== VAULT / READING DATA (last {days} days) ===\n{vault_text}\n"
 
     prompt = f"""\
 Update this Behavioral Profile based on recent activity data.
@@ -317,7 +524,7 @@ CURRENT PROFILE:
 
 RECENT ACTIVITY (last {days} days):
 {context_text}
-{focus_section}
+{focus_section}{calendar_section}{task_section}{vault_section}
 RULES FOR UPDATING:
 - ADD: New behavioral patterns observed in recent activity (1-2 new items max)
 - BOOST: Patterns confirmed by recent activity (mention more prominently)
@@ -325,6 +532,14 @@ RULES FOR UPDATING:
 - DEMOTE: Only if a pattern has had ZERO evidence for 4+ weeks
 - DO NOT dramatically change the profile — this is an incremental update
 - Update "Last updated" date to {today}
+- The profile now includes these sections: Work Patterns, Research Style, Strengths, \
+Weaknesses & Coaching Triggers, Expertise Map, Communication Preferences, \
+Timing Awareness, Proactive Behavior Rules, Active Habits
+- Cross-reference data sources in your analysis — don't describe each source in isolation
+- For Weaknesses & Coaching Triggers: only ADD a new weakness if strong multi-source evidence exists; \
+only REMOVE if the pattern has been absent for 4+ weeks
+- For Expertise Map: update only when question sophistication clearly shifts
+- For Proactive Behavior Rules: refine thresholds based on what triggers actually worked
 - Preserve the exact section structure
 Output the COMPLETE updated profile in the same format.
 """

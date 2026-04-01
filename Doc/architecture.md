@@ -68,6 +68,7 @@ src/ai_secretary/
     connections.py     # Cross-paper connection finder
     idea_analyzer.py   # Multi-step analysis pipeline (8-12 steps)
     questions.py       # Research question extraction and tracking
+    activity_insights.py # Behavioral profiling from cross-source data (logs, calendar, tasks, focus, vault)
 
   memory/
     context.py         # Per-project persistent AI context (AI_Context.md)
@@ -104,3 +105,10 @@ Evaluate mode: primary answers, secondary critiques.
 FastMCP server with 18 tools exposed via stdio transport.
 Used by Namoo daemon (Claude Code) for structured vault operations.
 Read-only queries use Claude's native file tools for speed.
+
+### Behavioral Profiling
+Persistent profile at `config/behavioral_profile.md` synthesizes 5 data sources
+(activity logs, TickTick focus, Google Calendar, TickTick tasks, vault annotations)
+into a cross-referenced user model. Updated incrementally (ADD/BOOST/KEEP/DEMOTE)
+on weekly reports, fully rebuilt on monthly reports. Used by the Namoo daemon for
+response personalization and proactive intervention.

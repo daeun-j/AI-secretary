@@ -98,8 +98,11 @@ pivot? → experiments → suggestions. Deep mode adds evidence + verification.
 | `generate_weekly_insights(cfg, end_date?) -> str` | Weekly behavioral analysis via qwen3/Ollama |
 | `generate_monthly_insights(cfg, end_date?) -> str` | Monthly behavioral analysis via Claude CLI |
 | `load_behavioral_profile() -> str` | Load persistent behavioral profile (or empty string) |
-| `generate_behavioral_profile(cfg, days?) -> str` | Full rebuild from activity logs (default 30 days, Claude CLI) |
-| `update_behavioral_profile(cfg, days?) -> str` | Incremental update (default 7 days, qwen3 for weekly / Claude CLI for longer) |
+| `generate_behavioral_profile(cfg, days?) -> str` | Full rebuild from all data sources (default 30 days, Claude CLI). Integrates activity logs, focus time, calendar, tasks, and vault reading data |
+| `update_behavioral_profile(cfg, days?) -> str` | Incremental ADD/BOOST/KEEP/DEMOTE update (default 7 days, qwen3 for weekly / Claude CLI for longer) |
+| `_build_calendar_context(days) -> str` | Build Google Calendar summary: meeting count, hours/day, heavy days, free days |
+| `_build_task_context(days) -> str` | Build TickTick task summary: active/overdue/completed counts, overdue details, completion velocity |
+| `_build_vault_context(days) -> str` | Build vault reading summary: papers read, topic folders, recent titles |
 | `BEHAVIORAL_PROFILE_PATH` | `config/behavioral_profile.md` (gitignored) |
 
 ## analysis/connections.py

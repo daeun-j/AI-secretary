@@ -23,6 +23,7 @@ namoo-ai reads your vault (projects, papers, reflections, reading lists)
         +---> Paper search    — ArXiv + Scholar, relevance scoring, summaries
         +---> Idea pipeline   — create, develop (adversarial chat), promote to project
         +---> Research chat   — Socratic dialogue about your project
+        +---> Behavioral profile — cross-source user model (focus, calendar, tasks, reading)
 ```
 
 ## LLM Compatibility
@@ -74,7 +75,7 @@ The Namoo daemon is **Claude Code only** — it relies on Claude Code skills, Cr
 | Report AI insights | | | | ✓ | ✓ | ✓ |
 | Interactive chat | | | | ✓ | ✓ | ✓ |
 | Evaluate mode (dual-AI) | | | | ✓ | ✓ | ✓ |
-| Behavioral insights | | | ✓ | | | |
+| Behavioral insights | | | ✓ | ✓ | | |
 | Namoo daemon | | | | ✓ | | |
 
 ## Setup
@@ -266,7 +267,10 @@ Reports pull data from multiple sources. Missing integrations are silently skipp
 | Vault reflections (yesterday/this week/month) | ✓ | ✓ | ✓ | Write in the Reflection section of reports |
 | Project file changes | | ✓ | ✓ | Just use your vault |
 | CLI backend (AI insights, advisor feedback) | ✓ | ✓ | ✓ | Claude Code, Codex CLI, or Gemini CLI |
-| Activity logs (behavioral/growth insights) | | ✓ | ✓ | Ollama (optional) |
+| Activity logs (behavioral insights) | | ✓ | ✓ | Ollama (optional) |
+| Behavioral profile (cross-source user model) | ✓ | ✓ | ✓ | Auto-generated from all sources |
+
+The **behavioral profile** (`config/behavioral_profile.md`) is a persistent, cross-referenced model of the user's work patterns, strengths, weaknesses, and preferences. It synthesizes data from activity logs, TickTick focus time, Google Calendar, TickTick tasks, and vault reading history. Reports and the Namoo daemon both use it. Updated incrementally on weekly reports, fully rebuilt on monthly reports.
 
 ## Namoo Daemon (Always-On Secretary)
 
@@ -329,6 +333,19 @@ Registered automatically on startup (defined in `.claude/skills/namoo/scheduling
 | Cron Refresh | Noon every 2 days | Re-register tasks before 7-day auto-expiry |
 
 Each report task also runs proactive alerts: deadline warnings, overdue tasks, missing reflections.
+
+### Proactive Behavior
+
+Beyond scheduled tasks, Namoo acts as a proactive secretary — cross-referencing multiple data sources to detect situations that warrant intervention:
+
+| Signal | Sources | Example |
+|--------|---------|---------|
+| Meeting overload | Calendar + Focus time | "You have 14 meetings this week. Deep work dropped to 2h/day." |
+| Writing drought | Vault + Focus time | "4 papers read, 0 notes written this session." |
+| Advisor prep gap | Calendar + Vault | "Advisor meeting in 24h but no recent updates to that project." |
+| Task pile-up | TickTick tasks + Focus time | "5 overdue tasks. Want to triage?" |
+
+Proactive behavior rules are stored in `config/behavioral_profile.md` and refined automatically as Namoo learns what interventions are useful.
 
 ### Managing the Daemon
 
@@ -417,6 +434,7 @@ Study/
     <Topic>/<Paper>.md              # paper summaries
   Agent/
     interest_profile.md             # auto-generated interest profile
+    behavioral_profile.md           # auto-generated behavioral profile
 ```
 
 ## MCP Server
@@ -450,7 +468,7 @@ src/ai_secretary/
   chat/                # interactive chat: backends, context, passthrough, evaluate
 
 .claude/skills/namoo/  # Namoo daemon skill (SKILL.md, scheduling, workflows, MCP config)
-config/                # project config, personas, interest profile
+config/                # project config, personas, interest + behavioral profiles
 .env/                  # secrets, TickTick tokens, cache, logs (gitignored)
 Doc/                   # architecture, API reference, CLI reference, MCP tools docs
 ```

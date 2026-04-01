@@ -25,13 +25,14 @@ User (Discord) --> Claude Code (tmux) --> namoo skill + MCP server --> Obsidian 
 | Launch script | `.claude/skills/namoo/start.sh` | Starts daemon in tmux session |
 | Project config | `config/config.yaml` | Roles, projects, interests, arxiv settings |
 | Personas | `config/personas/*.md` | LLM role persona prompts |
+| Behavioral profile | `config/behavioral_profile.md` | Cross-source user model for personalization |
 | Secrets | `.env/secrets.yaml` | API keys (gitignored) |
 
 ## Skill Structure
 
 ```
 .claude/skills/namoo/
-  SKILL.md              Main skill: identity, tool strategy, decision framework
+  SKILL.md              Main skill: identity, tool strategy, decision framework, proactive behavior
   vault-structure.md    Vault layout and project discovery
   mcp-tools.md          All 18 MCP tools with arguments
   workflows.md          Common interaction patterns
@@ -90,6 +91,65 @@ Namoo uses a 5-level decision framework:
 User sends "today I worked on X, read Y paper":
 -> Namoo calls `log_reflection()` to append to daily report
 
+## Behavioral Profile & Proactive Behavior
+
+Namoo uses a persistent behavioral profile (`config/behavioral_profile.md`) to
+personalize responses and proactively intervene when cross-source signals indicate
+the user needs help.
+
+### Data Sources
+
+The behavioral profile synthesizes data from ALL available sources:
+
+| Source | What It Provides | Function |
+|--------|-----------------|----------|
+| Activity logs | Interaction patterns, topics, channels | `read_activity()` |
+| TickTick focus time | Deep work hours, consistency, per-project allocation | `get_focus_data()` |
+| Google Calendar | Meeting load, fragmentation, scheduling patterns | `get_upcoming_events()` |
+| TickTick tasks | Task velocity, overdue patterns, planning accuracy | `get_all_tasks()`, `get_overdue_tasks()`, `get_completed_tasks()` |
+| Vault annotations | Reading velocity, topic focus, reading-to-writing ratio | `scan_recent_annotations()` |
+
+### Profile Sections
+
+| Section | Purpose |
+|---------|---------|
+| Work Patterns | When/how user works, cross-referenced with calendar |
+| Research Style | Depth-first vs breadth-first, project switching patterns |
+| Strengths | Consistently positive behaviors to reinforce |
+| Weaknesses & Coaching Triggers | Honest weaknesses paired with intervention rules |
+| Expertise Map | Expert/intermediate/learning topics — calibrates explanation depth |
+| Communication Preferences | Preferred response style, detail level, explanation format |
+| Timing Awareness | How behavior varies by time of day and day of week |
+| Proactive Behavior Rules | When to intervene vs. stay passive, with thresholds |
+| Active Habits | Recurring positive behaviors |
+
+### Update Cycle
+
+- **Weekly reports**: Incremental update (7-day window, qwen3/Ollama)
+- **Monthly reports**: Full rebuild (30-day window, Claude CLI)
+- **Manual**: `namoo-ai behavior update` or MCP `behavioral_profile("update")`
+
+The update strategy is incremental (ADD/BOOST/KEEP/DEMOTE) — like a gradient
+update, not a full rewrite. New weaknesses require strong multi-source evidence.
+Existing patterns are only demoted after 4+ weeks of zero evidence.
+
+### Proactive Interventions
+
+Namoo cross-references data sources to detect situations that warrant intervention:
+
+| Signal | Cross-Reference | Intervention |
+|--------|----------------|--------------|
+| Meeting overload | Calendar (>3/day) + Focus (declining) | Suggest rescheduling |
+| Writing drought | Vault (papers read) + Focus (project active) | Nudge to draft notes |
+| Project neglect | Activity (0 interactions 5+ days) + Tasks (overdue) | Mention in status check |
+| Advisor prep gap | Calendar (meeting in 48h) + Vault (no recent updates) | Offer progress summary |
+| Task pile-up | Tasks (>5 overdue) + Focus (low) | Suggest triage |
+| Deep work fragmentation | Calendar (back-to-back) + Focus (short sessions) | Identify best focus window |
+| Reading-to-action gap | Vault (papers saved) + Tasks (none created) | Suggest task creation |
+
+Intervention rules: be brief (1 sentence + 1 suggestion), be specific (cite numbers),
+always offer a concrete action, respect "no" (don't repeat for 7 days).
+
 ## Scheduled Tasks
 
 All managed via Claude Code CronCreate (re-registered every 2 days):
@@ -114,6 +174,7 @@ config/
   config.yaml           Roles, projects, interests, arxiv, output settings
   personas/             LLM role persona prompts (6 files)
   interest_profile.md   Auto-generated research interest profile
+  behavioral_profile.md  Auto-generated behavioral profile (cross-source user model)
   reading_tracker.json  Paper reading history
 ```
 

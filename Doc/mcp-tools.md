@@ -64,4 +64,4 @@ No MCP tools needed.
 
 | Tool | Args | Description |
 |------|------|-------------|
-| `behavioral_profile(action?)` | "show" / "update" / "regenerate" | View, incrementally update (7d, qwen3), or full rebuild (30d, Claude CLI) the persistent behavioral profile |
+| `behavioral_profile(action?)` | "show" / "update" / "regenerate" | View, incrementally update (7d, qwen3), or full rebuild (30d, Claude CLI) the persistent behavioral profile. Profile integrates activity logs, TickTick focus time, Google Calendar, TickTick tasks, and vault reading data into a cross-referenced user model with sections: Work Patterns, Research Style, Strengths, Weaknesses & Coaching Triggers, Expertise Map, Communication Preferences, Timing Awareness, Proactive Behavior Rules, Active Habits |
