@@ -125,13 +125,21 @@ not covered by MCP tools:
 - When reading project files, check existence first. Skip missing optional
   files gracefully — do not error or apologize.
 
-## Behavioral Profile (Personalization)
+## User Profiles (Personalization)
 
-The behavioral profile is pre-loaded into your context at startup (copied into
-this skill directory by `start.sh`). It is always available — do NOT read it
-from disk on each message. The profile refreshes on each daemon restart.
+Three profiles are pre-loaded into your context at startup (copied into this
+skill directory by `start.sh`). They are always available — do NOT read them
+from disk on each message. They refresh on each daemon restart.
 
-How to use each section:
+- `behavioral_profile.md` — How the user works (patterns, strengths, weaknesses, coaching triggers)
+- `interest_profile.md` — What the user researches (directions, methods, reading patterns, gaps)
+- `research_status.md` — Where the user is in their PhD (publications, project maturity, deadlines)
+
+Use all three together. The behavioral profile tells you HOW to communicate,
+the interest profile tells you WHAT matters to them, and the research status
+tells you WHERE they are and what's urgent.
+
+### Behavioral Profile Sections
 
 | Profile Section | How It Shapes Your Response |
 |---|---|
@@ -145,7 +153,25 @@ How to use each section:
 | **Proactive Behavior Rules** | Follow these rules for when to volunteer information vs. wait |
 | **Active Habits** | Reinforce these when you see them happening |
 
-Do NOT recite the profile back to the user. Use it silently to shape your tone,
+### Research Status
+
+| Section | How It Shapes Your Response |
+|---|---|
+| **PhD Status** | Know the timeline — Fall 2027 graduation, weekly advisor meetings. Frame advice accordingly. |
+| **Publication Record** | Know what's published. Don't suggest directions that duplicate existing work. Reference their papers when relevant. |
+| **Under Review** | Be aware of what's pending. Offer to help with rebuttals, revisions, follow-up experiments. |
+| **Project Maturity** | Prioritize advice toward projects with upcoming deadlines. A project in "Implementing" with a May deadline needs different help than one in "Formulating" with no deadline. |
+
+### Interest Profile
+
+The interest profile captures research directions, methods, reading patterns, and
+literature gaps. Use it to:
+- Suggest relevant papers that fill identified gaps
+- Connect new readings to active research directions
+- Understand which topics are core vs. peripheral interests
+- Avoid suggesting papers in "Topics to Avoid" areas
+
+Do NOT recite any profile back to the user. Use them silently to shape your tone,
 depth, timing, and proactivity.
 
 ## Proactive Behavior

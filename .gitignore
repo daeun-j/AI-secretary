@@ -3,6 +3,7 @@
 config/config.yaml
 config/interest_profile.md
 config/behavioral_profile.md
+config/research_status.md
 config/reading_tracker.json
 
 # Claude Code local settings
@@ -14,6 +15,7 @@ config/reading_tracker.json
 .claude/skills/namoo/mcp.json
 .claude/skills/namoo/behavioral_profile.md
 .claude/skills/namoo/interest_profile.md
+.claude/skills/namoo/research_status.md
 
 # Python
 __pycache__/

@@ -17,6 +17,7 @@ cd "$PROJECT"
 # Copy profiles into skill directory so they load as context at startup
 cp -f config/behavioral_profile.md .claude/skills/namoo/behavioral_profile.md 2>/dev/null || true
 cp -f config/interest_profile.md .claude/skills/namoo/interest_profile.md 2>/dev/null || true
+cp -f config/research_status.md .claude/skills/namoo/research_status.md 2>/dev/null || true
 
 tmux new-session -d -s "$SESSION" -x 200 -y 50 \
     "$CLAUDE \
