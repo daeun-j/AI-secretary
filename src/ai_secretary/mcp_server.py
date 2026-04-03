@@ -760,7 +760,7 @@ def search_vault(query: str, mode: str = "hybrid", max_results: int = 10) -> str
     if not cli.qmd_available:
         return json.dumps({"error": "qmd not available. Install it with: cargo install qmd"})
 
-    results = cli.search(query, mode=mode, n=max_results)
+    results = cli.semantic_search(query, mode=mode, n=max_results)
     _log_tool_activity("search_vault", {"query": query})
     if not results:
         return json.dumps({"results": [], "message": "No matches found."})
@@ -881,7 +881,7 @@ def health_check() -> str:
     Returns structured JSON with overall status and per-check details.
     """
     from ai_secretary.health import check_health
-    cfg = _load_config()
+    cfg = _get_cfg()
     return json.dumps(check_health(cfg), indent=2)
 
 
