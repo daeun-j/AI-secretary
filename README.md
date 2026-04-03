@@ -28,55 +28,47 @@ namoo-ai reads your vault (projects, papers, reflections, reading lists)
 
 ## LLM Compatibility
 
-This project uses LLMs at two separate layers. They are independent — you can mix and match.
+This project uses a three-tier LLM architecture. Each tier is independent — you can mix and match.
 
-### API layer (paper search, summarization, analysis)
+### Tier 1 — CLI layer (daemon, orchestration, analysis)
 
-Configured per role in `config/config.yaml`. Three providers supported:
+Used for the Namoo daemon, report AI sections, and `namoo-ai chat`. Always Claude Code (daemon relies on Claude Code skills, MCP, and Discord plugin). Configurable via `report_backend` in `config/config.yaml` for CLI-only report use.
+
+### Tier 2 — Local LLM (paper search, summarization, formatting roles)
+
+Runs locally via Ollama. Default model: **Gemma 4 26B MoE** (`gemma4:26b`). Used for: `searcher`, `summarizer`, `connector`, `context_builder` roles.
+
+| GPU memory | Recommended model | Notes |
+|------------|-------------------|-------|
+| 20GB+ (e.g. RTX 4090) | `gemma4:26b` | Default, best quality |
+| 8GB+ | `gemma4:e4b` | 4.5B effective parameters, ~5GB |
+| 4–6GB | `gemma4:e2b` | 2.3B effective parameters, ~3GB |
+| No GPU | Use Gemini Flash for Ollama roles | Set `provider: gemini`, `model: gemini-2.0-flash` in config |
+
+**No GPU at all?** You can use Gemini Flash (free tier) for all Tier 2 roles by setting `provider: gemini` for `searcher`, `summarizer`, `connector`, `context_builder` in `config/config.yaml`. Or use Claude Sonnet for everything (simplest, costs more tokens).
+
+### Tier 3 — API LLM (analysis, critique roles)
+
+Cloud API for `thinker` and `evaluator` roles (steps 1 & 3 of the 4-step analysis pipeline). Three providers supported:
 
 | Provider | Models | API key required |
 |----------|--------|-----------------|
-| **Gemini** | gemini-2.0-flash, etc. | Yes (`secrets.yaml` or `GEMINI_API_KEY`) |
+| **Gemini** | gemini-2.5-pro, gemini-2.0-flash, etc. | Yes (`secrets.yaml` or `GEMINI_API_KEY`) |
 | **OpenAI** | gpt-4o, gpt-4o-mini, etc. | Yes (`secrets.yaml` or `OPENAI_API_KEY`) |
-| **Ollama** | Any local model (gemma3, qwen, llama, etc.) | No (runs locally) |
-
-You assign each of the 6 roles (searcher, summarizer, connector, thinker, evaluator, context_builder) to any provider + model. For example, Gemini for cheap/fast roles and Ollama with Qwen for deeper analysis.
-
-### CLI layer (AI insights in reports, interactive chat)
-
-Used for report AI sections and `namoo-ai chat`. Configurable via `report_backend` in `config/config.yaml`:
-
-| CLI tool | Report insights | Interactive chat | Evaluate mode |
-|----------|:--------------:|:----------------:|:-------------:|
-| **Claude Code** (`claude`) | ✓ (default) | ✓ | ✓ |
-| **Codex CLI** (`codex`) | ✓ | ✓ | ✓ |
-| **Gemini CLI** (`gemini`) | ✓ | ✓ | ✓ |
-
-To switch the report backend (e.g., to Codex), add to `config/config.yaml`:
-
-```yaml
-chat:
-  report_backend: codex    # "claude", "codex", or "gemini"
-```
-
-Reports still work without any CLI tool — you just won't get the AI insight sections (use `--no-ai`).
-
-### Daemon layer (always-on secretary)
-
-The Namoo daemon is **Claude Code only** — it relies on Claude Code skills, CronCreate, MCP server integration, and the Discord plugin. There is no alternative runtime for the daemon.
+| **Ollama** | Any local model | No (runs locally) |
 
 ### Summary
 
-| Feature | Gemini API | OpenAI API | Ollama | Claude CLI | Codex CLI | Gemini CLI |
-|---------|:----------:|:----------:|:------:|:----------:|:---------:|:----------:|
-| Paper search & scoring | ✓ | ✓ | ✓ | | | |
-| Paper summarization | ✓ | ✓ | ✓ | | | |
-| Analysis pipeline | ✓ | ✓ | ✓ | | | |
-| Report AI insights | | | | ✓ | ✓ | ✓ |
-| Interactive chat | | | | ✓ | ✓ | ✓ |
-| Evaluate mode (dual-AI) | | | | ✓ | ✓ | ✓ |
-| Behavioral insights | | | ✓ | ✓ | | |
-| Namoo daemon | | | | ✓ | | |
+| Feature | Gemini API | OpenAI API | Ollama (local) | Claude CLI |
+|---------|:----------:|:----------:|:--------------:|:----------:|
+| Paper search & scoring (Tier 2) | ✓ (fallback) | ✓ (fallback) | ✓ (default) | |
+| Paper summarization (Tier 2) | ✓ (fallback) | ✓ (fallback) | ✓ (default) | |
+| Analysis pipeline — thinker/evaluator (Tier 3) | ✓ | ✓ | ✓ | |
+| Report AI insights | | | | ✓ |
+| Interactive chat | | | | ✓ |
+| Namoo daemon | | | | ✓ (only) |
+
+Reports still work without any CLI tool — you just won't get the AI insight sections (use `--no-ai`).
 
 ## Setup
 
@@ -192,8 +184,20 @@ Weekly and monthly reports will now include focus time breakdowns by day, projec
 
 ```bash
 curl -fsSL https://ollama.com/install.sh | sh
-ollama pull gemma3                # or any model
+ollama pull gemma4:26b            # default (RTX 4090 / 20GB+ GPU)
+# ollama pull gemma4:e4b          # 8GB+ GPU (~5GB)
+# ollama pull gemma4:e2b          # 4-6GB GPU (~3GB)
 ```
+
+Enable GGUF optimizations for better performance:
+
+```bash
+# Add to ~/.bashrc or your shell profile
+export OLLAMA_FLASH_ATTENTION=1
+export OLLAMA_KV_CACHE_TYPE=q8_0
+```
+
+No GPU? Set `provider: gemini` and `model: gemini-2.0-flash` for the four Ollama roles (`searcher`, `summarizer`, `connector`, `context_builder`) in `config/config.yaml`.
 
 Weekly/monthly reports will include behavioral insights from activity log analysis.
 
@@ -212,7 +216,7 @@ The questionnaire asks about:
 - Publications (auto-fetched from Google Scholar if you provide your profile URL)
 - Papers under review
 
-This creates `config/research_status.md`, which Namoo uses alongside the behavioral and interest profiles to provide contextual research consulting — e.g., prioritizing projects with upcoming deadlines, suggesting next steps based on your publication pipeline.
+This creates `Agent/research_status.md` in your vault, which Namoo uses alongside the behavioral and interest profiles to provide contextual research consulting — e.g., prioritizing projects with upcoming deadlines, suggesting next steps based on your publication pipeline.
 
 ### 7. Optional tools
 
@@ -231,7 +235,7 @@ After setup, your `.env/` directory (gitignored) should contain:
 | `ticktick_v2_session.json` | Auto-generated | Focus time (cached session, 24h TTL) |
 | `focus_cache/` | Auto-generated | Cached focus data (6h TTL) |
 
-Additionally, `config/research_status.md` (gitignored) stores your research profile for personalized advice. Create it with `namoo-ai profile setup`.
+Your research profile is stored in your vault at `Agent/research_status.md`. Create it with `namoo-ai profile setup`.
 
 Verify everything:
 
@@ -249,8 +253,8 @@ namoo-ai report monthly          # monthly progress + strategy
 namoo-ai report reading-list     # generate weekly reading list
 
 # Research
-namoo-ai analyze -p "Project"    # 8-step analysis pipeline
-namoo-ai analyze -p "Project" --deep --mode stress-test  # 12-step deep analysis
+namoo-ai analyze -p "Project"    # 4-step multi-model analysis pipeline
+namoo-ai analyze -p "Project" --mode stress-test  # stress-test mode
 namoo-ai chat -p "Project"       # interactive research chat
 namoo-ai chat -p "Project" --deep        # adversarial Socratic mode
 namoo-ai chat -p "Project" --evaluate    # dual-AI mode (answer + critique)
@@ -293,7 +297,7 @@ Reports pull data from multiple sources. Missing integrations are silently skipp
 | Activity logs (behavioral insights) | | ✓ | ✓ | Ollama (optional) |
 | Behavioral profile (cross-source user model) | ✓ | ✓ | ✓ | Auto-generated from all sources |
 
-The **behavioral profile** (`config/behavioral_profile.md`) is a persistent, cross-referenced model of the user's work patterns, strengths, weaknesses, and preferences. It synthesizes data from activity logs, TickTick focus time, Google Calendar, TickTick tasks, and vault reading history. Reports and the Namoo daemon both use it. Updated incrementally on weekly reports, fully rebuilt on monthly reports.
+The **behavioral profile** (`Agent/behavioral_profile.md` in your vault) is a persistent, cross-referenced model of the user's work patterns, strengths, weaknesses, and preferences. It synthesizes data from activity logs, TickTick focus time, Google Calendar, TickTick tasks, and vault reading history. Reports and the Namoo daemon both use it. Updated incrementally on weekly reports, fully rebuilt on monthly reports using a Claude-directed Gemma pre-digest: Claude generates a focus prompt → Gemma digests each older week → Claude synthesizes with current week raw + structured data.
 
 ## Namoo Daemon (Always-On Secretary)
 
@@ -351,8 +355,8 @@ Registered automatically on startup (defined in `.claude/skills/namoo/scheduling
 |------|----------|-------------|
 | Daily Report | 8:03 AM daily | Generate report + send Discord summary |
 | Weekly Report | 11:03 PM Sundays | Weekly retrospective + reading list + memory update |
-| Monthly Report | 9:00 PM last day of month | Monthly progress + strategy |
-| Health Check | Every 6 hours | Verify vault is mounted, check cron registrations |
+| Monthly Report | 9:00 PM last day of month | Monthly progress + strategy + behavioral profile rebuild |
+| Health Check | Every 6 hours | 9-point self-healing check: vault mount, reports, logs, Ollama/Gemma, profiles; alerts Discord on degraded/unhealthy |
 | Cron Refresh | Noon every 2 days | Re-register tasks before 7-day auto-expiry |
 
 Each report task also runs proactive alerts: deadline warnings, overdue tasks, missing reflections.
@@ -368,7 +372,7 @@ Beyond scheduled tasks, Namoo acts as a proactive secretary — cross-referencin
 | Advisor prep gap | Calendar + Vault | "Advisor meeting in 24h but no recent updates to that project." |
 | Task pile-up | TickTick tasks + Focus time | "5 overdue tasks. Want to triage?" |
 
-Proactive behavior rules are stored in `config/behavioral_profile.md` and refined automatically as Namoo learns what interventions are useful.
+Proactive behavior rules are stored in `Agent/behavioral_profile.md` in your vault and refined automatically as Namoo learns what interventions are useful.
 
 ### Managing the Daemon
 
@@ -456,8 +460,18 @@ Study/
   Annotations/
     <Topic>/<Paper>.md              # paper summaries
   Agent/
-    interest_profile.md             # auto-generated interest profile
-    behavioral_profile.md           # auto-generated behavioral profile
+    behavioral_profile.md           # auto-generated behavioral profile (source of truth)
+    interest_profile.md             # auto-generated interest profile (source of truth)
+    research_status.md              # research profile — created by `namoo-ai profile setup`
+    research_direction.md           # long-term research direction notes
+  99. Logs/
+    raw/
+      YYYY-MM-DD.md                 # daily activity logs (Obsidian markdown, wikilinks, tags)
+    summary/
+      <week>.md                     # weekly digests (generated during monthly profile rebuild)
+  Template/
+    Paper Reference.md              # template for paper annotation notes
+    Activity Log.md                 # template for daily activity log entries
 ```
 
 ## MCP Server
@@ -482,6 +496,7 @@ src/ai_secretary/
   ticktick.py          # TickTick OAuth + internal API
   interests.py         # interest profile management
   calendar.py          # Google Calendar via gws CLI
+  health.py            # health check system (9 checks, self-healing, Discord alerts)
   vault/               # vault I/O: models, reader, writer, obsidian CLI
   llm/                 # LLM backends: router, gemini, openai, ollama
   arxiv/               # ArXiv search
@@ -491,7 +506,7 @@ src/ai_secretary/
   chat/                # interactive chat: backends, context, passthrough, evaluate
 
 .claude/skills/namoo/  # Namoo daemon skill (SKILL.md, scheduling, workflows, MCP config)
-config/                # project config, personas, interest + behavioral + research profiles
+config/                # project config (config.yaml), personas; profiles live in vault Agent/
 .env/                  # secrets, TickTick tokens, cache, logs (gitignored)
 Doc/                   # architecture, API reference, CLI reference, MCP tools docs
 ```

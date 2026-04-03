@@ -167,12 +167,12 @@ Explain the 6 roles briefly:
 
 | Role | Purpose | Recommended |
 |------|---------|-------------|
-| `searcher` | Scores paper relevance (0-10) | Ollama or Gemini (cheap, fast) |
-| `summarizer` | Writes paper summaries | Ollama or Gemini |
-| `connector` | Finds connections between papers | Ollama or Gemini |
-| `thinker` | Deep analysis, idea development | Gemini or OpenAI (needs quality) |
-| `evaluator` | Adversarial critique | Gemini or OpenAI (needs quality) |
-| `context_builder` | Summarizes project state | Ollama or Gemini |
+| `searcher` | Scores paper relevance (0-10) | Ollama/Gemma 4 or Gemini Flash (cheap, fast) |
+| `summarizer` | Writes paper summaries | Ollama/Gemma 4 or Gemini Flash |
+| `connector` | Finds connections between papers | Ollama/Gemma 4 or Gemini Flash |
+| `thinker` | Deep analysis, idea development | Gemini Pro or OpenAI (needs quality) |
+| `evaluator` | Adversarial critique | Gemini Pro or OpenAI (needs quality) |
+| `context_builder` | Summarizes project state | Ollama/Gemma 4 or Gemini Flash |
 
 ### Set up API keys
 
@@ -212,9 +212,20 @@ Alternatively, the user can set environment variables (`GEMINI_API_KEY`, `OPENAI
 # Install Ollama
 curl -fsSL https://ollama.com/install.sh | sh
 
-# Pull a model (ask user which one, suggest defaults)
-ollama pull qwen3:latest     # good general-purpose model
+# Pull a model — ask the user about their GPU first:
+ollama pull gemma4:26b     # 20GB+ GPU (RTX 4090, recommended default)
+# ollama pull gemma4:e4b   # 8GB+ GPU (~5GB)
+# ollama pull gemma4:e2b   # 4-6GB GPU (~3GB)
 ```
+
+Enable GGUF optimizations (add to `~/.bashrc` or shell profile):
+
+```bash
+export OLLAMA_FLASH_ATTENTION=1
+export OLLAMA_KV_CACHE_TYPE=q8_0
+```
+
+No GPU? Tell the user to use Gemini Flash for all Ollama roles instead (set `provider: gemini`, `model: gemini-2.0-flash` for `searcher`, `summarizer`, `connector`, `context_builder` in `config/config.yaml`).
 
 Verify: `ollama list` should show the pulled model.
 
@@ -226,17 +237,17 @@ Read the current `config/config.yaml` (created by `namoo-ai init`). Update the `
 roles:
   searcher:
     provider: ollama          # or gemini/openai
-    model: qwen3:latest       # or gemini-2.0-flash / gpt-4o-mini
+    model: gemma4:26b         # or gemma4:e4b (8GB GPU), gemma4:e2b (4GB GPU), gemini-2.0-flash (no GPU)
     persona: searcher.md
     temperature: 0.1
   summarizer:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: summarizer.md
     temperature: 0.3
   connector:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: connector.md
     temperature: 0.4
   thinker:
@@ -251,13 +262,14 @@ roles:
     temperature: 0.3
   context_builder:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: context_builder.md
     temperature: 0.3
 ```
 
 If the user only wants Gemini (no Ollama), set all roles to `provider: gemini`.
 If the user only wants OpenAI, set all roles to `provider: openai`.
+If the user has no GPU, set `provider: gemini` and `model: gemini-2.0-flash` for `searcher`, `summarizer`, `connector`, `context_builder`.
 
 ### User description (optional)
 
