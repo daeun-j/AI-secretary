@@ -2902,12 +2902,22 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
         except ImportError:
             pass  # questions module not yet available
 
-    # Load research status profile (PhD status, research lens, project maturity)
+    # Load research status + direction profiles from vault Agent/
     research_status_text = ""
     if _get_research_status_path().exists():
         try:
             raw = _get_research_status_path().read_text(encoding="utf-8")
-            research_status_text = "RESEARCHER PROFILE & DIRECTION:\n" + raw
+            research_status_text = "RESEARCHER PROFILE:\n" + raw
+        except OSError:
+            pass
+
+    # research_direction.md — research lens, philosophical framing, career strategy
+    from ai_secretary.config import get_vault_agent_dir
+    direction_path = get_vault_agent_dir(cfg) / "research_direction.md"
+    if direction_path.exists():
+        try:
+            raw = direction_path.read_text(encoding="utf-8")
+            research_status_text += "\n\nRESEARCH DIRECTION & STRATEGY:\n" + raw
         except OSError:
             pass
 
@@ -3145,12 +3155,19 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 tracker_text = _read_project_tracker(
                     project.path, cfg.output.tracker_file, vault_path=Path(cfg.vault_path),
                 )
-                # Reload research status
+                # Reload research status + direction
                 research_status_text = ""
                 if _get_research_status_path().exists():
                     try:
                         raw = _get_research_status_path().read_text(encoding="utf-8")
-                        research_status_text = "RESEARCHER PROFILE & DIRECTION:\n" + raw
+                        research_status_text = "RESEARCHER PROFILE:\n" + raw
+                    except OSError:
+                        pass
+                direction_path = get_vault_agent_dir(cfg) / "research_direction.md"
+                if direction_path.exists():
+                    try:
+                        raw = direction_path.read_text(encoding="utf-8")
+                        research_status_text += "\n\nRESEARCH DIRECTION & STRATEGY:\n" + raw
                     except OSError:
                         pass
                 if deep:
