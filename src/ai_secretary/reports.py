@@ -1949,6 +1949,14 @@ def generate_daily_report(
         "cal_events": cal_events,
     }
 
+    # Compile yesterday's activity log to vault (Gemma-enriched Obsidian note)
+    try:
+        from ai_secretary.activity import compile_daily_log
+        yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+        compile_daily_log(yesterday, cfg=cfg)
+    except Exception:
+        pass
+
     return report_content, summary_data, report_path
 
 

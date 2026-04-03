@@ -83,5 +83,21 @@ Namoo cron refresh. List current crons (CronList). Re-register all 5 scheduled t
 **CronCreate prompt**:
 
 ```
-Namoo health check. Verify vault is mounted: read vault_path from config/config.yaml and check <vault_path>/Project/ dir exists. If missing, send Discord alert. List active crons (CronList) and verify all 5 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
+Namoo health check — diagnose, fix, then report.
+1. Call the health_check MCP tool. Parse the JSON result.
+2. For each FAILED or WARNED check, attempt to fix:
+   - "Daily Report" missing → call generate_report MCP tool with report_type='daily'
+   - "Weekly Report" missing → call generate_report MCP tool with report_type='weekly'
+   - "Monthly Report" missing → call generate_report MCP tool with report_type='monthly'
+   - "Reading List" stale → call generate_reading_list MCP tool
+   - "Log Compilation" missing → run via Bash: conda run -n ai-secretary python -c "from ai_secretary.activity import compile_daily_log; from datetime import datetime, timedelta; compile_daily_log((datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d'))"
+   - "Profiles" stale → call behavioral_profile MCP tool with action='update'
+   - "Vault Mount" fail → cannot self-heal, just alert
+   - "Ollama" fail → cannot self-heal, just alert
+3. After fix attempts, run health_check again to verify.
+4. List active crons (CronList) and verify all 6 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
+5. Send Discord message:
+   - If all healthy (before or after fixes): brief "All systems healthy" (one line, no noise)
+   - If fixes were applied: report what was broken and what was fixed
+   - If issues remain unfixed: alert with details and ask user to investigate
 ```

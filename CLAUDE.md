@@ -62,6 +62,8 @@ config/                — Project config, personas, interest profile, reading t
 - ArXiv queries sanitized via `_sanitize_query()` — LaTeX breaks the API
 - Paper tags extracted from title keywords (not ArXiv categories)
 - `PaperResult.source`: `"arxiv"` or `"scholar"`
+- Three-tier LLM: Claude CLI (orchestrator/daemon), Gemma 4 26B MoE local (searcher/summarizer/connector/context_builder), Gemini Pro API (thinker/evaluator)
+- Analysis pipeline: 4-step multi-model (`analyze_idea_multimodel`) — Gemini formulates, Claude critiques, Gemini refines, Claude synthesizes
 - Role-based LLM routing: 6 roles (searcher, summarizer, connector, thinker, evaluator, context_builder)
 - Config: `config/config.yaml` (tracked) + `.env/secrets.yaml` (gitignored, merged at load)
 - Personas: `config/personas/` (6 role .md files, referenced by filename in config.yaml)

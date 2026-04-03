@@ -4,6 +4,7 @@ config/config.yaml
 config/interest_profile.md
 config/behavioral_profile.md
 config/research_status.md
+config/research_direction.md
 config/reading_tracker.json
 
 # Claude Code local settings

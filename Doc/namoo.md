@@ -125,8 +125,9 @@ The behavioral profile synthesizes data from ALL available sources:
 
 ### Update Cycle
 
-- **Weekly reports**: Incremental update (7-day window, qwen3/Ollama)
-- **Monthly reports**: Full rebuild (30-day window, Claude CLI)
+- **Weekly reports**: Incremental update (7-day window, Gemma 4/Ollama)
+- **Monthly reports**: Claude-directed Gemma pre-digest → Claude CLI synthesis
+  (Claude tells Gemma what to extract from each week, then rebuilds from focused digests)
 - **Manual**: `namoo-ai behavior update` or MCP `behavioral_profile("update")`
 
 The update strategy is incremental (ADD/BOOST/KEEP/DEMOTE) — like a gradient

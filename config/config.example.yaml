@@ -16,17 +16,17 @@ calendar_ids:
 roles:
   searcher:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: searcher.md
     temperature: 0.1
   summarizer:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: summarizer.md
     temperature: 0.3
   connector:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: connector.md
     temperature: 0.4
   thinker:
@@ -41,7 +41,7 @@ roles:
     temperature: 0.3
   context_builder:
     provider: ollama
-    model: qwen3:latest
+    model: gemma4:26b
     persona: context_builder.md
     temperature: 0.3
 arxiv:

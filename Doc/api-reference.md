@@ -95,11 +95,11 @@ pivot? → experiments → suggestions. Deep mode adds evidence + verification.
 
 | Function | Description |
 |----------|-------------|
-| `generate_weekly_insights(cfg, end_date?) -> str` | Weekly behavioral analysis via qwen3/Ollama |
+| `generate_weekly_insights(cfg, end_date?) -> str` | Weekly behavioral analysis via Gemma 4/Ollama |
 | `generate_monthly_insights(cfg, end_date?) -> str` | Monthly behavioral analysis via Claude CLI |
 | `load_behavioral_profile() -> str` | Load persistent behavioral profile (or empty string) |
 | `generate_behavioral_profile(cfg, days?) -> str` | Full rebuild from all data sources (default 30 days, Claude CLI). Integrates activity logs, focus time, calendar, tasks, and vault reading data |
-| `update_behavioral_profile(cfg, days?) -> str` | Incremental ADD/BOOST/KEEP/DEMOTE update (default 7 days, qwen3 for weekly / Claude CLI for longer) |
+| `update_behavioral_profile(cfg, days?) -> str` | Incremental ADD/BOOST/KEEP/DEMOTE update (default 7 days, Gemma 4 for weekly / Claude CLI for longer) |
 | `_build_calendar_context(days) -> str` | Build Google Calendar summary: meeting count, hours/day, heavy days, free days |
 | `_build_task_context(days) -> str` | Build TickTick task summary: active/overdue/completed counts, overdue details, completion velocity |
 | `_build_vault_context(days) -> str` | Build vault reading summary: papers read, topic folders, recent titles |

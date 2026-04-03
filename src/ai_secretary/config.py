@@ -21,12 +21,12 @@ class RoleConfig(BaseModel):
 
 
 DEFAULT_ROLES = {
-    "searcher": RoleConfig(provider="ollama", model="qwen3:latest", persona="searcher.md", temperature=0.1),
-    "summarizer": RoleConfig(provider="ollama", model="qwen3:latest", persona="summarizer.md", temperature=0.3),
-    "connector": RoleConfig(provider="ollama", model="qwen3:latest", persona="connector.md", temperature=0.4),
+    "searcher": RoleConfig(provider="ollama", model="gemma4:26b", persona="searcher.md", temperature=0.1),
+    "summarizer": RoleConfig(provider="ollama", model="gemma4:26b", persona="summarizer.md", temperature=0.3),
+    "connector": RoleConfig(provider="ollama", model="gemma4:26b", persona="connector.md", temperature=0.4),
     "thinker": RoleConfig(provider="gemini", model="gemini-3.1-pro-preview", persona="thinker.md", temperature=0.5),
     "evaluator": RoleConfig(provider="gemini", model="gemini-3.1-pro-preview", persona="evaluator.md", temperature=0.3),
-    "context_builder": RoleConfig(provider="ollama", model="qwen3:latest", persona="context_builder.md", temperature=0.3),
+    "context_builder": RoleConfig(provider="ollama", model="gemma4:26b", persona="context_builder.md", temperature=0.3),
 }
 
 
@@ -129,6 +129,31 @@ class Config(BaseModel):
 def get_user_description(config: Config) -> str:
     """Return user description from config, or 'a researcher' as default."""
     return config.user_description or "a researcher"
+
+
+def get_vault_agent_dir(config: Config) -> Path:
+    """Return the vault's Agent/ directory (source of truth for profiles)."""
+    return Path(config.vault_path) / "Agent"
+
+
+def get_behavioral_profile_path(config: Config) -> Path:
+    """Return the path to behavioral_profile.md in the vault."""
+    return get_vault_agent_dir(config) / "behavioral_profile.md"
+
+
+def get_interest_profile_path(config: Config) -> Path:
+    """Return the path to interest_profile.md in the vault."""
+    return get_vault_agent_dir(config) / "interest_profile.md"
+
+
+def get_research_status_path(config: Config) -> Path:
+    """Return the path to research_status.md in the vault."""
+    return get_vault_agent_dir(config) / "research_status.md"
+
+
+def get_vault_logs_dir(config: Config) -> Path:
+    """Return the vault's 99. Logs/ directory."""
+    return Path(config.vault_path) / "99. Logs"
 
 
 def load_config(path: Path | None = None) -> Config:

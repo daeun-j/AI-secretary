@@ -790,17 +790,15 @@ def behavioral_profile(action: str = "show") -> str:
     cfg = _load_config()
 
     if action == "show":
-        from ai_secretary.analysis.activity_insights import (
-            load_behavioral_profile,
-            BEHAVIORAL_PROFILE_PATH,
-        )
-        text = load_behavioral_profile()
+        from ai_secretary.analysis.activity_insights import load_behavioral_profile
+        from ai_secretary.config import get_behavioral_profile_path
+        text = load_behavioral_profile(cfg)
         if not text:
             return json.dumps({
                 "status": "empty",
                 "message": "No behavioral profile yet. Use action='regenerate' to create one, "
                            "or it will be generated automatically on the next report.",
-                "path": str(BEHAVIORAL_PROFILE_PATH),
+                "path": str(get_behavioral_profile_path(cfg)),
             })
         _log_tool_activity("behavioral_profile", {"action": action})
         return json.dumps({"status": "ok", "profile": text})
@@ -866,6 +864,25 @@ def log_interaction(
         return json.dumps({"status": "logged"})
     except Exception as e:
         return json.dumps({"error": str(e)})
+
+
+# ---------------------------------------------------------------------------
+# Health Check
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def health_check() -> str:
+    """Run a comprehensive health check on the Namoo system.
+
+    Checks: vault mount, daily report, activity logging, log compilation,
+    Ollama/Gemma 4, and profile freshness.
+
+    Returns structured JSON with overall status and per-check details.
+    """
+    from ai_secretary.health import check_health
+    cfg = _load_config()
+    return json.dumps(check_health(cfg), indent=2)
 
 
 # ---------------------------------------------------------------------------

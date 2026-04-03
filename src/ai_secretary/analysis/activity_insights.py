@@ -2,8 +2,14 @@
 
 Reads JSONL activity logs and uses LLMs to generate behavioral analysis
 for weekly and monthly reports.
-- Weekly: qwen3 via Ollama (free, local)
-- Monthly: Claude CLI (deeper qualitative analysis)
+- Weekly: Gemma 4 26B via Ollama (free, local)
+- Monthly: Claude-directed Gemma pre-digest → Claude CLI synthesis
+
+Monthly rebuild uses a 4-step pipeline:
+  1. Claude reads current profile + most recent week's raw logs
+  2. Claude generates a focus prompt telling Gemma what to extract
+  3. Gemma digests each older week's raw logs guided by the focus prompt
+  4. Claude rebuilds the profile from focused digests + current week raw + structured data
 
 Also manages a persistent ``behavioral_profile.md`` that accumulates
 longitudinal patterns across weeks/months (analogous to interest_profile.md).
@@ -16,17 +22,28 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ai_secretary.activity import read_activity, summarize_activity
-from ai_secretary.config import get_user_description
+from ai_secretary.config import get_user_description, get_behavioral_profile_path
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-BEHAVIORAL_PROFILE_PATH = _PROJECT_ROOT / "config" / "behavioral_profile.md"
+
+def _get_profile_path(cfg=None) -> Path:
+    """Get behavioral profile path from config, with fallback."""
+    if cfg is not None:
+        return get_behavioral_profile_path(cfg)
+    # Fallback for load_behavioral_profile() calls without cfg
+    from ai_secretary.config import load_config
+    try:
+        return get_behavioral_profile_path(load_config())
+    except Exception:
+        # Last resort: old location
+        _root = Path(__file__).resolve().parent.parent.parent.parent
+        return _root / "config" / "behavioral_profile.md"
 
 
 def generate_weekly_insights(
     cfg,
     end_date: str | None = None,
 ) -> str:
-    """Generate behavioral insights for the past week using qwen3.
+    """Generate behavioral insights for the past week using local LLM.
 
     Returns:
         Markdown string with behavioral insights, or empty string
@@ -124,23 +141,12 @@ def generate_monthly_insights(
 # ---------------------------------------------------------------------------
 
 
-def _sync_behavioral_profile_to_vault(vault_path: Path) -> None:
-    """Copy behavioral profile into the vault's Agent/ folder."""
-    dest = vault_path / "Agent" / "behavioral_profile.md"
-    if BEHAVIORAL_PROFILE_PATH.exists():
-        import shutil
-        dest.parent.mkdir(parents=True, exist_ok=True)
+def load_behavioral_profile(cfg=None) -> str:
+    """Load existing behavioral profile from vault, or return empty string."""
+    path = _get_profile_path(cfg)
+    if path.exists():
         try:
-            shutil.copy2(BEHAVIORAL_PROFILE_PATH, dest)
-        except OSError:
-            pass
-
-
-def load_behavioral_profile() -> str:
-    """Load existing behavioral profile, or return empty string."""
-    if BEHAVIORAL_PROFILE_PATH.exists():
-        try:
-            return BEHAVIORAL_PROFILE_PATH.read_text(encoding="utf-8")
+            return path.read_text(encoding="utf-8")
         except OSError:
             pass
     return ""
@@ -333,57 +339,7 @@ def _build_vault_context(days: int) -> str:
         return ""
 
 
-def generate_behavioral_profile(
-    cfg,
-    days: int = 30,
-) -> str:
-    """Generate a fresh behavioral profile from all available data sources.
-
-    Uses Claude CLI to analyze interaction history, TickTick focus time,
-    calendar data, task state, and vault reading patterns to produce a
-    structured profile of working patterns, strengths, and habits.
-
-    Args:
-        cfg: Application config.
-        days: Look-back window in days (default 30).
-
-    Returns:
-        The generated profile text, or empty string on failure.
-    """
-    entries = read_activity(days=days)
-    if len(entries) < 5:
-        return ""
-
-    context_text = _build_context(entries)
-    focus_text = _build_focus_context(days)
-    calendar_text = _build_calendar_context(days)
-    task_text = _build_task_context(days)
-    vault_text = _build_vault_context(days)
-    today = datetime.now().strftime("%Y-%m-%d")
-
-    focus_section = ""
-    if focus_text:
-        focus_section = f"\n=== FOCUS TIME DATA ({days} days) ===\n{focus_text}\n"
-
-    calendar_section = ""
-    if calendar_text:
-        calendar_section = f"\n=== CALENDAR DATA ({days} days) ===\n{calendar_text}\n"
-
-    task_section = ""
-    if task_text:
-        task_section = f"\n=== TASK DATA ({days} days) ===\n{task_text}\n"
-
-    vault_section = ""
-    if vault_text:
-        vault_section = f"\n=== VAULT / READING DATA ({days} days) ===\n{vault_text}\n"
-
-    prompt = f"""\
-Analyze this researcher's interaction history and generate a Behavioral Profile.
-
-{context_text}
-{focus_section}{calendar_section}{task_section}{vault_section}
-Generate a Behavioral Profile in this EXACT format.
-
+_PROFILE_FORMAT_TEMPLATE = """\
 # Behavioral Profile
 Last updated: {today}
 
@@ -443,6 +399,342 @@ Cross-reference multiple data sources for each rule.)
 ## Active Habits
 (Recurring positive behaviors to reinforce — systematic paper reading, \
 regular reflections, consistent planning, etc.)
+"""
+
+
+def _split_entries_by_week(
+    entries: list[dict],
+    days: int,
+) -> list[tuple[str, list[dict]]]:
+    """Split activity entries into weekly buckets.
+
+    Returns list of (week_label, entries) sorted oldest-first.
+    The most recent (partial) week comes last.
+    """
+    if not entries:
+        return []
+
+    now = datetime.now()
+    start = now - timedelta(days=days)
+    weeks: dict[str, list[dict]] = {}
+
+    for entry in entries:
+        ts = entry.get("ts", "")
+        if not ts:
+            continue
+        try:
+            dt = datetime.fromisoformat(ts)
+        except (ValueError, TypeError):
+            continue
+        # Week number relative to start
+        week_offset = (dt - start).days // 7
+        week_start = start + timedelta(weeks=week_offset)
+        week_end = week_start + timedelta(days=6)
+        label = f"{week_start.strftime('%Y-%m-%d')} to {week_end.strftime('%Y-%m-%d')}"
+        weeks.setdefault(label, []).append(entry)
+
+    return sorted(weeks.items(), key=lambda x: x[0])
+
+
+def _generate_focus_prompt(
+    current_profile: str,
+    recent_raw: str,
+    cfg,
+) -> str:
+    """Step 2: Claude generates a focus prompt for Gemma's weekly digests.
+
+    Claude reads the current profile + most recent week's raw logs and
+    produces specific questions/focus areas for Gemma to extract from
+    older weeks' logs.
+    """
+    prompt = f"""\
+You are preparing to rebuild a researcher's behavioral profile. You have the
+current profile and the most recent week's raw interaction logs.
+
+Your task: generate a FOCUS PROMPT that will guide a local LLM (Gemma) to
+extract the most relevant behavioral signals from older weeks' raw logs.
+
+CURRENT PROFILE:
+{current_profile}
+
+MOST RECENT WEEK'S RAW LOGS (for reference — what's happening now):
+{recent_raw[:4000]}
+
+Generate a focus prompt with 8-12 specific extraction questions. The prompt
+should tell Gemma EXACTLY what to look for in each week's logs. Be specific
+and tie questions to the current profile state.
+
+Structure your output as a single prompt that starts with "FOCUS AREAS:" and
+lists numbered questions. Examples of good focus questions:
+- "Did the user show writing avoidance? Count interactions that were reading
+  vs writing vs analysis. Quote any messages showing resistance to writing."
+- "Track project switching — which projects were active each day? Were there
+  days with 3+ project switches (fragmentation signal)?"
+- "Look for signs of [specific weakness from profile] improving or worsening.
+  Quote specific interactions that show this."
+- "How did the user react to AI suggestions? Did they accept, push back, or
+  ignore? What does this reveal about communication preferences?"
+- "What times of day show the deepest engagement (long messages, follow-up
+  questions, technical depth)?"
+
+RULES:
+- Reference specific weaknesses, strengths, and patterns from the current profile
+- Ask for QUOTES from the raw logs, not just summaries — quotes preserve how the user thinks
+- Include at least 2 questions about whether existing profile observations still hold
+- Include at least 2 questions looking for NEW patterns not yet in the profile
+- Keep it actionable — Gemma should know exactly what to extract
+- Output ONLY the focus prompt, nothing else
+"""
+    result = _call_claude_cli(prompt, cfg)
+    if not result:
+        # Fallback: generic focus prompt if Claude is unavailable
+        result = (
+            "FOCUS AREAS:\n"
+            "1. What projects did the user work on? How much time on each?\n"
+            "2. What times of day show the most engagement?\n"
+            "3. What was the reading-to-writing ratio?\n"
+            "4. Were there signs of procrastination or avoidance?\n"
+            "5. How did the user respond to AI suggestions?\n"
+            "6. What topics generated the deepest discussions?\n"
+            "7. Were there any frustration signals or communication pattern changes?\n"
+            "8. Quote any messages that reveal how the user thinks about their research.\n"
+        )
+    return result
+
+
+def _digest_week_with_gemma(
+    week_label: str,
+    entries: list[dict],
+    focus_prompt: str,
+    cfg,
+) -> str:
+    """Step 3: Gemma digests one week's raw logs guided by Claude's focus prompt.
+
+    Returns a focused weekly digest (not a generic summary).
+    """
+    raw_context = _build_context(entries)
+    stats = summarize_activity(entries)
+
+    prompt = f"""\
+You are analyzing one week of a researcher's interaction logs with their AI
+research secretary. Extract behavioral signals guided by the focus areas below.
+
+WEEK: {week_label}
+STATS: {stats['total']} interactions, {stats['active_days']} active days
+Projects: {json.dumps(stats.get('by_project', {}))}
+Categories: {json.dumps(stats.get('by_category', {}))}
+
+{focus_prompt}
+
+RAW INTERACTION LOG:
+{raw_context}
+
+OUTPUT FORMAT:
+For each focus area, provide a brief answer (2-4 sentences) with specific
+evidence. QUOTE the user's actual words when they reveal thinking patterns,
+reactions, or preferences. If a focus area has no relevant data this week,
+say "No signal this week."
+
+Start with a 1-line week summary, then address each focus area.
+"""
+    result = _call_ollama(prompt, cfg)
+    if not result:
+        # Fallback: return raw stats if Gemma fails
+        result = (
+            f"Week {week_label}: {stats['total']} interactions, "
+            f"{stats['active_days']} active days. "
+            f"Projects: {json.dumps(stats.get('by_project', {}))}. "
+            f"(Gemma digest failed — raw stats only)"
+        )
+
+    # Save digest to vault summary directory
+    try:
+        from ai_secretary.config import get_vault_logs_dir
+        summary_dir = get_vault_logs_dir(cfg) / "summary"
+        summary_dir.mkdir(parents=True, exist_ok=True)
+        # Use week start date as filename
+        week_start = week_label.split(" to ")[0] if " to " in week_label else week_label
+        summary_path = summary_dir / f"week_{week_start}.md"
+        summary_content = (
+            f"---\ntype: weekly-digest\nweek: \"{week_label}\"\n"
+            f"interactions: {stats['total']}\nactive_days: {stats['active_days']}\n"
+            f"tags: [weekly-digest, activity-summary]\n---\n\n"
+            f"# Weekly Digest — {week_label}\n\n{result}\n"
+        )
+        summary_path.write_text(summary_content, encoding="utf-8")
+    except Exception:
+        pass  # Saving summary is best-effort
+
+    return result
+
+
+def generate_behavioral_profile(
+    cfg,
+    days: int = 30,
+) -> str:
+    """Generate a fresh behavioral profile using Claude-directed Gemma pre-digest.
+
+    4-step pipeline:
+      1. Load current profile + split activity into weeks
+      2. Claude generates a focus prompt for Gemma based on current profile
+      3. Gemma digests each older week's logs guided by the focus prompt
+      4. Claude rebuilds the profile from focused digests + current week raw
+         + structured data (focus time, calendar, tasks, vault)
+
+    Falls back to single-pass Claude if there's no existing profile or
+    insufficient data for the multi-step pipeline.
+
+    Args:
+        cfg: Application config.
+        days: Look-back window in days (default 30).
+
+    Returns:
+        The generated profile text, or empty string on failure.
+    """
+    entries = read_activity(days=days)
+    if len(entries) < 5:
+        return ""
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    current_profile = load_behavioral_profile()
+
+    # Structured data (compact, goes directly to Claude)
+    focus_text = _build_focus_context(days)
+    calendar_text = _build_calendar_context(days)
+    task_text = _build_task_context(days)
+    vault_text = _build_vault_context(days)
+
+    structured_sections = ""
+    if focus_text:
+        structured_sections += f"\n=== FOCUS TIME DATA ({days} days) ===\n{focus_text}\n"
+    if calendar_text:
+        structured_sections += f"\n=== CALENDAR DATA ({days} days) ===\n{calendar_text}\n"
+    if task_text:
+        structured_sections += f"\n=== TASK DATA ({days} days) ===\n{task_text}\n"
+    if vault_text:
+        structured_sections += f"\n=== VAULT / READING DATA ({days} days) ===\n{vault_text}\n"
+
+    # Split entries into weeks
+    weekly_buckets = _split_entries_by_week(entries, days)
+
+    # Use multi-step pipeline if we have a profile and multiple weeks
+    if current_profile and len(weekly_buckets) >= 2:
+        profile = _generate_profile_multistep(
+            cfg, weekly_buckets, current_profile,
+            structured_sections, today,
+        )
+    else:
+        # First-time generation or single week: send everything to Claude
+        context_text = _build_context(entries)
+        profile = _generate_profile_single_pass(
+            cfg, context_text, structured_sections, today,
+        )
+
+    if not profile:
+        return ""
+
+    profile_path = _get_profile_path(cfg)
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    profile_path.write_text(profile, encoding="utf-8")
+
+    return profile
+
+
+def _generate_profile_multistep(
+    cfg,
+    weekly_buckets: list[tuple[str, list[dict]]],
+    current_profile: str,
+    structured_sections: str,
+    today: str,
+) -> str:
+    """Multi-step profile rebuild: Claude directs → Gemma digests → Claude synthesizes."""
+
+    # The most recent week stays raw (freshest signal for Claude)
+    recent_label, recent_entries = weekly_buckets[-1]
+    recent_raw = _build_context(recent_entries)
+    older_weeks = weekly_buckets[:-1]
+
+    # --- Step 2: Claude generates focus prompt ---
+    focus_prompt = _generate_focus_prompt(current_profile, recent_raw, cfg)
+
+    # --- Step 3: Gemma digests each older week ---
+    weekly_digests: list[str] = []
+    for week_label, week_entries in older_weeks:
+        if len(week_entries) < 2:
+            # Too few entries to digest — include raw
+            stats = summarize_activity(week_entries)
+            weekly_digests.append(
+                f"### {week_label} ({stats['total']} interactions)\n"
+                f"(Sparse week — raw data)\n{_build_context(week_entries)}"
+            )
+            continue
+        digest = _digest_week_with_gemma(week_label, week_entries, focus_prompt, cfg)
+        weekly_digests.append(f"### {week_label}\n{digest}")
+
+    digests_text = "\n\n".join(weekly_digests)
+
+    # --- Step 4: Claude synthesizes ---
+    prompt = f"""\
+Rebuild this researcher's Behavioral Profile using the data below.
+
+You have:
+1. The CURRENT PROFILE (from last month — may be outdated)
+2. FOCUSED WEEKLY DIGESTS (older weeks, pre-analyzed by a local LLM guided
+   by your focus prompt — contains extracted behavioral signals and quotes)
+3. THIS WEEK'S RAW LOGS (most recent, unprocessed — your freshest signal)
+4. STRUCTURED DATA (focus time, calendar, tasks, vault — already compact)
+
+=== CURRENT PROFILE ===
+{current_profile}
+
+=== FOCUSED WEEKLY DIGESTS (older weeks) ===
+{digests_text}
+
+=== THIS WEEK'S RAW INTERACTION LOG ===
+{recent_raw}
+
+{structured_sections}
+
+REBUILD the profile using this EXACT format:
+{_PROFILE_FORMAT_TEMPLATE.format(today=today)}
+
+CRITICAL INSTRUCTIONS:
+- Use the weekly digests to identify TRENDS across weeks (improving, worsening, stable)
+- Use this week's raw logs for the freshest, most detailed behavioral signals
+- Cross-reference across all data sources — the value is in SYNTHESIS
+- Compare against the current profile: what changed? What stayed the same?
+- Every observation should trace to specific evidence from the data
+- For Weaknesses & Coaching Triggers: only ADD new ones with strong multi-source evidence;
+  mark existing ones as improving/stable/worsening based on weekly trends
+- Be specific and grounded. Do not be generic.
+"""
+
+    profile = _call_claude_cli(prompt, cfg)
+    if not profile:
+        # Fallback: try with just recent data
+        context_text = _build_context(
+            [e for _, entries in weekly_buckets for e in entries]
+        )
+        profile = _generate_profile_single_pass(
+            cfg, context_text, structured_sections, today,
+        )
+    return profile
+
+
+def _generate_profile_single_pass(
+    cfg,
+    context_text: str,
+    structured_sections: str,
+    today: str,
+) -> str:
+    """Single-pass profile generation (first time or fallback)."""
+    prompt = f"""\
+Analyze this researcher's interaction history and generate a Behavioral Profile.
+
+{context_text}
+{structured_sections}
+Generate a Behavioral Profile in this EXACT format:
+{_PROFILE_FORMAT_TEMPLATE.format(today=today)}
 
 CRITICAL INSTRUCTION: Cross-reference across data sources. Do NOT just describe \
 each data source separately. The value is in SYNTHESIS — e.g., "heavy meeting \
@@ -457,16 +749,7 @@ to something in the logs, focus data, calendar, tasks, or vault. Do not be gener
     profile = _call_claude_cli(prompt, cfg)
     if not profile:
         profile = _call_ollama(prompt, cfg)
-    if not profile:
-        return ""
-
-    BEHAVIORAL_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    BEHAVIORAL_PROFILE_PATH.write_text(profile, encoding="utf-8")
-
-    vault_path = Path(cfg.vault_path)
-    _sync_behavioral_profile_to_vault(vault_path)
-
-    return profile
+    return profile or ""
 
 
 def update_behavioral_profile(
@@ -554,11 +837,9 @@ Output the COMPLETE updated profile in the same format.
     if not updated:
         return current_profile
 
-    BEHAVIORAL_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    BEHAVIORAL_PROFILE_PATH.write_text(updated, encoding="utf-8")
-
-    vault_path = Path(cfg.vault_path)
-    _sync_behavioral_profile_to_vault(vault_path)
+    profile_path = _get_profile_path(cfg)
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    profile_path.write_text(updated, encoding="utf-8")
 
     return updated
 
@@ -621,11 +902,11 @@ _SYSTEM_PROMPT = (
 
 
 def _call_ollama(prompt: str, cfg) -> str:
-    """Call qwen3 via Ollama for weekly analysis."""
+    """Call local LLM via Ollama for weekly analysis."""
     try:
         from ai_secretary.llm.ollama_client import OllamaClient
 
-        model = "qwen3:latest"
+        model = "gemma4:26b"
         if hasattr(cfg, "roles") and "context_builder" in cfg.roles:
             role_cfg = cfg.roles["context_builder"]
             if role_cfg.provider == "ollama":

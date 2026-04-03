@@ -54,7 +54,7 @@ src/ai_secretary/
     router.py          # Role-based routing (6 roles) + usage tracking
     gemini.py          # google-genai SDK client
     openai_client.py   # OpenAI SDK client
-    ollama_client.py   # Ollama via OpenAI-compatible API (qwen3)
+    ollama_client.py   # Ollama via OpenAI-compatible API (Gemma 4 26B MoE)
 
   arxiv/
     search.py          # ArXiv API search, query building, relevance scoring
@@ -66,7 +66,7 @@ src/ai_secretary/
     prompts.py         # All LLM prompt templates (40+ templates)
     summarizer.py      # Paper summarization + PDF extraction
     connections.py     # Cross-paper connection finder
-    idea_analyzer.py   # Multi-step analysis pipeline (8-12 steps)
+    idea_analyzer.py   # 4-step multi-model analysis (Gemini + Claude CLI), plus legacy pipeline
     questions.py       # Research question extraction and tracking
     activity_insights.py # Behavioral profiling from cross-source data (logs, calendar, tasks, focus, vault)
 
@@ -82,19 +82,47 @@ src/ai_secretary/
 
 ## Key Design Patterns
 
+### Three-Tier LLM Architecture
+
+The system uses a three-tier model strategy:
+
+**Tier 1 — Claude CLI (daemon/orchestrator)**: Runs as the Namoo daemon.
+Handles deep reasoning, multi-step planning, cross-source synthesis,
+proactive interventions, and all user-facing conversation. Also serves as
+the critique and synthesis engine in the 4-step analysis pipeline (steps 2 & 4).
+
+**Tier 2 — Gemma 4 26B MoE (local, RTX 4090)**: Handles structured,
+lighter-weight LLM tasks routed via the role system. Fast, free, and
+private — runs entirely on-device with Q4_K_M quantization, flash
+attention, and q8_0 KV cache. Stored on HDD (`/mnt/hdd/Ollama/`).
+
+**Tier 3 — Gemini Pro API**: Deep mathematical analysis and formulation
+via the `thinker` and `evaluator` roles. Used in analysis pipelines
+(steps 1 & 3 of the 4-step pipeline).
+
 ### Role-Based LLM Routing
 6 roles, each with provider/model/persona/temperature:
-- `searcher` (Ollama/qwen3) — paper relevance scoring
-- `summarizer` (Ollama/qwen3) — paper summarization
-- `connector` (Ollama/qwen3) — cross-paper connections
+- `searcher` (Ollama/Gemma 4 26B) — paper relevance scoring
+- `summarizer` (Ollama/Gemma 4 26B) — paper summarization
+- `connector` (Ollama/Gemma 4 26B) — cross-paper connections
 - `thinker` (Gemini Pro) — deep mathematical analysis
 - `evaluator` (Gemini Pro) — novelty/feasibility assessment
-- `context_builder` (Ollama/qwen3) — project context summaries
+- `context_builder` (Ollama/Gemma 4 26B) — project context summaries
 
-### Multi-Step Analysis Pipeline
-Standard mode (8 steps): context → formulation → critique → refined →
-novelty → pivot? → experiments → suggestions.
-Deep mode adds iterative evidence-backed verification (up to 12 steps).
+### Multi-Model Analysis Pipeline (`analyze_idea_multimodel`)
+4-step iterative pipeline alternating between Gemini Pro and Claude CLI:
+
+1. **Gemini Pro (API)** — Formulation / exploration / review analysis
+2. **Claude CLI** — Critique / evaluation / adversarial review
+3. **Gemini Pro (API)** — Refinement / development / response drafting
+4. **Claude CLI (--resume)** — Synthesis / recommendation / rebuttal
+
+5 feedback modes: `explore`, `formulate`, `stress_test` (default),
+`pre_submit`, `post_review`. Supports `on_critique` callback for
+researcher review between steps 2 and 3.
+
+A legacy single-router pipeline (`analyze_idea`, 8 steps) also exists
+in `idea_analyzer.py` but is not the primary analysis path.
 
 ### Chat Backends
 Three swappable backends: `gemini` (CLI), `claude` (CLI), `api` (Python).
@@ -109,6 +137,18 @@ Read-only queries use Claude's native file tools for speed.
 ### Behavioral Profiling
 Persistent profile at `config/behavioral_profile.md` synthesizes 5 data sources
 (activity logs, TickTick focus, Google Calendar, TickTick tasks, vault annotations)
-into a cross-referenced user model. Updated incrementally (ADD/BOOST/KEEP/DEMOTE)
-on weekly reports, fully rebuilt on monthly reports. Used by the Namoo daemon for
-response personalization and proactive intervention.
+into a cross-referenced user model. Used by the Namoo daemon for response
+personalization and proactive intervention.
+
+Update cycle:
+- **Weekly** (incremental): Gemma 4 applies ADD/BOOST/KEEP/DEMOTE updates from
+  7-day activity window
+- **Monthly** (full rebuild): Claude-directed Gemma pre-digest pipeline:
+  1. Claude reads current profile + most recent week's raw logs
+  2. Claude generates a focus prompt (what to extract from older weeks)
+  3. Gemma digests each older week guided by the focus prompt
+  4. Claude rebuilds the profile from focused digests + current week raw +
+     structured data (focus time, calendar, tasks, vault)
+
+This approach preserves raw thinking/reaction patterns (quotes from logs)
+while keeping token usage efficient for the monthly rebuild.

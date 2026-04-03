@@ -892,7 +892,16 @@ def report_reading_list(ctx):
     console.print(Markdown(content))
 
 
-_RESEARCH_STATUS_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "research_status.md"
+def _get_research_status_path(cfg=None):
+    """Get research_status.md path from config (vault), with fallback."""
+    if cfg is not None:
+        from ai_secretary.config import get_research_status_path
+        return get_research_status_path(cfg)
+    try:
+        from ai_secretary.config import load_config, get_research_status_path
+        return get_research_status_path(load_config())
+    except Exception:
+        return Path(__file__).resolve().parent.parent.parent / "config" / "research_status.md"
 
 
 def _fetch_scholar_publications(scholar_url: str) -> list[str]:
@@ -1003,8 +1012,8 @@ def _write_research_status(
     lines.append("  vault `Project/*/2. Project Tracker.md` frontmatter (phase, target_conference,")
     lines.append("  deadline) during weekly reports.")
 
-    _RESEARCH_STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _RESEARCH_STATUS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _get_research_status_path().parent.mkdir(parents=True, exist_ok=True)
+    _get_research_status_path().write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 @cli.group()
@@ -2747,6 +2756,8 @@ PAPER ORGANIZATION (Reference):
 
 {open_questions}
 
+{research_status}
+
 RESPONSE STYLE — THIS IS CRITICAL:
 - Talk like a knowledgeable colleague, NOT like a report generator.
 - Match the length and formality of your response to the question. Simple question → short answer. Complex question → longer, but still conversational.
@@ -2791,6 +2802,8 @@ PAPER ORGANIZATION (Reference):
 {reference_md}
 
 {open_questions}
+
+{research_status}
 
 GUIDELINES:
 - Be Socratic: ask probing questions before giving answers
@@ -2889,6 +2902,15 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
         except ImportError:
             pass  # questions module not yet available
 
+    # Load research status profile (PhD status, research lens, project maturity)
+    research_status_text = ""
+    if _get_research_status_path().exists():
+        try:
+            raw = _get_research_status_path().read_text(encoding="utf-8")
+            research_status_text = "RESEARCHER PROFILE & DIRECTION:\n" + raw
+        except OSError:
+            pass
+
     # Build system prompt
     if deep:
         system = DEEP_CHAT_SYSTEM_PROMPT.format(
@@ -2896,8 +2918,8 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             ai_context=ai_context or "(not yet generated — run 'memory update' first)",
             project_tracker=tracker_text,
             reference_md=ref_text,
-
             open_questions=questions_text,
+            research_status=research_status_text,
         )
         mode_label = "[bold red]DEEP MODE[/bold red] — adversarial discussion"
     else:
@@ -2907,6 +2929,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
             project_tracker=tracker_text,
             reference_md=ref_text,
             open_questions=questions_text,
+            research_status=research_status_text,
             user_description=get_user_description(cfg),
         )
         mode_label = f"[dim]Role: {role}[/dim]"
@@ -3122,14 +3145,22 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 tracker_text = _read_project_tracker(
                     project.path, cfg.output.tracker_file, vault_path=Path(cfg.vault_path),
                 )
+                # Reload research status
+                research_status_text = ""
+                if _get_research_status_path().exists():
+                    try:
+                        raw = _get_research_status_path().read_text(encoding="utf-8")
+                        research_status_text = "RESEARCHER PROFILE & DIRECTION:\n" + raw
+                    except OSError:
+                        pass
                 if deep:
                     system = DEEP_CHAT_SYSTEM_PROMPT.format(
                         project_name=project_name,
                         ai_context=ai_context or "(not yet generated)",
                         project_tracker=tracker_text,
                         reference_md=ref_text,
-            
                         open_questions=questions_text,
+                        research_status=research_status_text,
                     )
                 else:
                     system = CHAT_SYSTEM_PROMPT.format(
@@ -3138,6 +3169,7 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                         project_tracker=tracker_text,
                         reference_md=ref_text,
                         open_questions=questions_text,
+                        research_status=research_status_text,
                         user_description=get_user_description(cfg),
                     )
                 console.print("  [dim]Context refreshed.[/dim]")

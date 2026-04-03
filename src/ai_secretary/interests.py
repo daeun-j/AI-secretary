@@ -14,23 +14,23 @@ from pathlib import Path
 
 import yaml
 
-from ai_secretary.config import get_user_description
+from ai_secretary.config import get_user_description, get_interest_profile_path
 
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-INTEREST_PROFILE_PATH = _PROJECT_ROOT / "config" / "interest_profile.md"
+def _get_profile_path(cfg=None) -> Path:
+    """Get interest profile path from config, with fallback."""
+    if cfg is not None:
+        return get_interest_profile_path(cfg)
+    from ai_secretary.config import load_config
+    try:
+        return get_interest_profile_path(load_config())
+    except Exception:
+        _root = Path(__file__).resolve().parent.parent.parent
+        return _root / "config" / "interest_profile.md"
 
 
-def _sync_profile_to_vault(vault_path: Path) -> None:
-    """Copy interest profile into the vault's Agent/ folder."""
-    dest = vault_path / "Agent" / "interest_profile.md"
-    if INTEREST_PROFILE_PATH.exists():
-        import shutil
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copy2(INTEREST_PROFILE_PATH, dest)
-        except OSError:
-            pass
+# Backward compat alias — code that imports INTEREST_PROFILE_PATH directly
+INTEREST_PROFILE_PATH = _get_profile_path()
 
 
 def scan_recent_annotations(
@@ -177,11 +177,12 @@ def scan_skipped_papers(
     return skipped
 
 
-def load_interest_profile() -> str:
-    """Load existing interest profile, or return empty string."""
-    if INTEREST_PROFILE_PATH.exists():
+def load_interest_profile(cfg=None) -> str:
+    """Load existing interest profile from vault, or return empty string."""
+    path = _get_profile_path(cfg)
+    if path.exists():
         try:
-            return INTEREST_PROFILE_PATH.read_text(encoding="utf-8")
+            return path.read_text(encoding="utf-8")
         except OSError:
             pass
     return ""
@@ -298,10 +299,10 @@ Be specific and technical. Base everything on the actual papers they read, not a
     finally:
         system_path.unlink(missing_ok=True)
 
-    # Save profile
-    INTEREST_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    INTEREST_PROFILE_PATH.write_text(profile, encoding="utf-8")
-    _sync_profile_to_vault(vault_path)
+    # Save profile directly to vault
+    profile_path = _get_profile_path()
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    profile_path.write_text(profile, encoding="utf-8")
 
     return profile
 
@@ -395,9 +396,10 @@ Output the COMPLETE updated profile in the same format.
     finally:
         system_path.unlink(missing_ok=True)
 
-    # Save updated profile
-    INTEREST_PROFILE_PATH.write_text(updated_profile, encoding="utf-8")
-    _sync_profile_to_vault(vault_path)
+    # Save updated profile directly to vault
+    profile_path = _get_profile_path()
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    profile_path.write_text(updated_profile, encoding="utf-8")
     return updated_profile
 
 
