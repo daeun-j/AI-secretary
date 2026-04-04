@@ -850,16 +850,17 @@ def log_interaction(
         topics: Comma-separated topic keywords.
     """
     try:
-        from ai_secretary.activity import log_activity
+        from ai_secretary.activity import log_activity, summarize_response
         topic_list = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
+        summarized = summarize_response(ai_response)
         log_activity(
             source="discord",
             category=category,
-            summary=ai_response[:100],
+            summary=summarized[:100],
             project=project_name or None,
             topics=topic_list,
             user_input=user_input,
-            ai_response=ai_response,
+            ai_response=summarized,
         )
         return json.dumps({"status": "logged"})
     except Exception as e:

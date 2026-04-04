@@ -40,11 +40,12 @@ def summarize_response(text: str) -> str:
             prompt=(
                 "Summarize this AI assistant response in 1-2 sentences. "
                 "Capture what was discussed/done, not how. Be concise.\n\n"
-                f"{text[:3000]}"
+                f"{text}"
             ),
             system_prompt="You are a concise summarizer. Output only the summary, nothing else.",
             temperature=0.1,
             max_tokens=150,
+            think=False,
         )
         summary = result.content.strip()
         if summary:
@@ -126,12 +127,33 @@ def _format_entry_md(
         lines.append("")
 
     if ai_response:
-        safe_ai = ai_response.replace("\n## ", "\n### ").replace("\n# ", "\n### ")
+        safe_ai = ai_response
+        # Downgrade headers to avoid breaking entry structure
+        safe_ai = safe_ai.replace("\n## ", "\n### ").replace("\n# ", "\n### ")
+        # Replace --- horizontal rules (conflicts with our entry separators)
+        safe_ai = safe_ai.replace("\n---\n", "\n\n").replace("\n---", "\n")
         lines.append(f"**AI**: {safe_ai}")
         lines.append("")
 
     lines.extend(["---", ""])
     return "\n".join(lines)
+
+
+def _truncate_clean(text: str, max_len: int) -> str:
+    """Truncate text at a clean boundary (sentence or paragraph end)."""
+    if len(text) <= max_len:
+        return text
+    # Try to cut at last paragraph break before max_len
+    cut = text[:max_len]
+    para = cut.rfind("\n\n")
+    if para > max_len * 0.5:
+        return cut[:para].rstrip()
+    # Fall back to last sentence end
+    for sep in (". ", ".\n", "? ", "?\n"):
+        pos = cut.rfind(sep)
+        if pos > max_len * 0.4:
+            return cut[:pos + 1].rstrip()
+    return cut.rstrip()
 
 
 def log_activity(
@@ -167,7 +189,7 @@ def log_activity(
     entry_md = _format_entry_md(
         ts=ts, source=source, category=category, summary=summary,
         project=project or "", topics=topics,
-        user_input=user_input or "", ai_response=(ai_response or "")[:500],
+        user_input=user_input or "", ai_response=ai_response or "",
     )
 
     # Write to vault .md (primary)
@@ -206,7 +228,7 @@ def log_activity(
     if user_input:
         entry["user_input"] = user_input
     if ai_response:
-        entry["ai_response"] = ai_response[:500]
+        entry["ai_response"] = ai_response
     if metadata:
         entry["meta"] = metadata
 
