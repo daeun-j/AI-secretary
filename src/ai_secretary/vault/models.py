@@ -71,6 +71,7 @@ class PaperResult:
     connection_to_project: str = ""
     source: str = "arxiv"  # "arxiv" or "scholar"
     full_context: bool = False
+    code_url: str = ""
 
     @property
     def author_last_name(self) -> str:

@@ -99,7 +99,7 @@ def write_paper_reference(
         "year": paper.published.year,
         "authors": paper.authors[:10],
         "link": link,
-        "code URL": "",
+        "code URL": paper.code_url or "",
         "supplemental": "",
         "data Set": [],
         "field": paper.categories[:5] if paper.categories else [paper.source],

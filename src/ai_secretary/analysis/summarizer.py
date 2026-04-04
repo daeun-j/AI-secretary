@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -168,6 +169,20 @@ def summarize_paper_detailed(
     return response.content
 
 
+def _extract_code_url(detailed_summary: str) -> str:
+    """Extract a code repository URL from the ## Code section of a detailed summary."""
+    # Find the ## Code section
+    match = re.search(r"## Code\s*\n(.+?)(?:\n##|\Z)", detailed_summary, re.DOTALL)
+    if not match:
+        return ""
+    code_section = match.group(1).strip()
+    # Look for URLs in the section
+    url_match = re.search(r"https?://[^\s)\]]+", code_section)
+    if url_match:
+        return url_match.group(0).rstrip(".,;:")
+    return ""
+
+
 def summarize_papers(
     papers: list[PaperResult],
     project: Project,
@@ -196,6 +211,7 @@ def summarize_papers(
             try:
                 paper.summary = summarize_paper(paper, project, router, full_text=full_text)
                 paper.detailed_summary = summarize_paper_detailed(paper, project, router, full_text=full_text)
+                paper.code_url = _extract_code_url(paper.detailed_summary)
             except Exception:
                 paper.summary = f"# Abstract\n{paper.abstract}\n"
                 paper.detailed_summary = ""
