@@ -218,7 +218,57 @@ The questionnaire asks about:
 
 This creates `Agent/research_status.md` in your vault, which Namoo uses alongside the behavioral and interest profiles to provide contextual research consulting — e.g., prioritizing projects with upcoming deadlines, suggesting next steps based on your publication pipeline.
 
-### 7. Optional tools
+### 7. Profile Lifecycle
+
+Four profile files live in your vault at `Agent/`. They power personalized advice, chat context, and proactive behavior.
+
+| Profile | What it contains | How it's created | How it's updated |
+|---------|-----------------|------------------|------------------|
+| `research_status.md` | PhD status, publications, career goal | `namoo-ai profile setup` (interactive) | Re-run `profile setup` when things change |
+| `research_direction.md` | Research lens, philosophical framing, strategy | You write it manually | You edit it when your direction evolves |
+| `interest_profile.md` | Reading patterns, topic preferences, literature gaps | `namoo-ai profile update` (needs papers in vault) | Auto-updated weekly (daemon) or `namoo-ai profile update` |
+| `behavioral_profile.md` | Work patterns, strengths, weaknesses, coaching triggers | Auto-generated after enough activity | Auto-updated weekly, rebuilt monthly |
+
+**Recommended order for new users:**
+
+```
+Day 1:  namoo-ai init → creates config
+        namoo-ai profile setup → creates research_status.md
+        (optionally write research_direction.md yourself)
+
+Week 1: Use the system — search papers, chat, generate reports
+        namoo-ai profile update → creates interest_profile.md
+        (needs ~5 papers in vault to be meaningful)
+
+Week 2+: behavioral_profile.md auto-generates from activity logs
+         (needs ~5 days of logged interactions)
+```
+
+**Automatic management (with daemon):**
+
+If you run the Namoo daemon, profiles are managed automatically:
+
+| Schedule | What happens |
+|----------|-------------|
+| Every weekly report (Sunday) | `interest_profile.md` incremental update (Claude CLI), `behavioral_profile.md` incremental update (Gemma) |
+| Every monthly report (last day) | `behavioral_profile.md` full rebuild (Claude-directed Gemma pre-digest) |
+| Health check (every 6 hours) | Alerts if profiles are missing or stale (>14 days), auto-triggers update |
+
+**Manual management (CLI only, no daemon):**
+
+If you don't use the daemon, update profiles yourself:
+
+```bash
+namoo-ai profile update          # update interest profile from reading history
+namoo-ai profile update --full   # full rebuild (instead of incremental)
+namoo-ai behavior update         # incremental behavioral profile update (7-day window)
+namoo-ai behavior update --full  # full rebuild (30-day window, uses Claude CLI)
+namoo-ai profile setup           # re-run research status questionnaire
+```
+
+All profiles are loaded into chat context (`namoo-ai chat -p Project`) at session start. The daemon also uses them for proactive interventions and response personalization.
+
+### 8. Optional tools
 
 | Tool | Purpose | Install |
 |------|---------|---------|

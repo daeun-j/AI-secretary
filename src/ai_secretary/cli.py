@@ -1167,7 +1167,7 @@ def profile_setup():
         under_review=under_review,
     )
 
-    console.print(f"\n[green]Research profile saved to:[/green] config/research_status.md")
+    console.print(f"\n[green]Research profile saved to:[/green] {_get_research_status_path()}")
     console.print("[dim]Namoo will use this to personalize research advice.[/dim]")
 
 
