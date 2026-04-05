@@ -53,7 +53,16 @@ def summarize_response(text: str) -> str:
     except Exception:
         pass
 
-    return text[:500]
+    # Fallback: strip markdown syntax that breaks log structure, then truncate cleanly
+    clean = text.replace("\n---", "\n").replace("\n## ", "\n").replace("\n# ", "\n")
+    # Find a clean cut point
+    if len(clean) > 500:
+        for sep in (". ", ".\n", "? ", "?\n"):
+            pos = clean[:500].rfind(sep)
+            if pos > 200:
+                return clean[:pos + 1].strip()
+        clean = clean[:500]
+    return clean.strip()
 
 ACTIVITY_DIR = PROJECT_ROOT / ".env" / "activity"
 
