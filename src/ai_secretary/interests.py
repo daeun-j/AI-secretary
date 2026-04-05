@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from ai_secretary.config import get_user_description, get_interest_profile_path
+from ai_secretary.config import PROJECT_ROOT, get_user_description, get_interest_profile_path
 
 
 def _get_profile_path(cfg=None) -> Path:
@@ -486,7 +486,7 @@ def scan_all_vault_papers(
     return papers
 
 
-READING_TRACKER_PATH = _PROJECT_ROOT / "config" / "reading_tracker.json"
+READING_TRACKER_PATH = PROJECT_ROOT / "config" / "reading_tracker.json"
 
 
 def _load_reading_tracker() -> dict:
