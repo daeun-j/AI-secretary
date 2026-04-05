@@ -351,23 +351,59 @@ The **behavioral profile** (`Agent/behavioral_profile.md` in your vault) is a pe
 
 ## Namoo Daemon (Always-On Secretary)
 
-The daemon is a persistent Claude Code session that runs in tmux, generates reports on a schedule, and sends summaries to Discord. Skip this section if you only want the CLI.
+The daemon is a persistent Claude Code session that runs in tmux, generates reports on a schedule, and sends you summaries via your chosen messaging platform. Skip this section if you only want the CLI.
 
 ### Prerequisites
 
 - Everything from [Progressive Setup](#progressive-setup) that you want in automated reports
 - [tmux](https://github.com/tmux/tmux) installed
-- A Discord bot (for notifications)
+- A messaging channel (see below)
+
+### Choose a Communication Channel
+
+The daemon uses Claude Code's `--channels` feature. Three platforms are officially supported:
+
+| Channel | Platform | Best for | Requirements |
+|---------|----------|----------|-------------|
+| **Discord** | Cross-platform (web, mobile, desktop) | Linux servers, shared workspaces | Bot token + server |
+| **iMessage** | Apple only (Mac/iPhone/iPad) | macOS users who want zero-config messaging | macOS with Messages.app |
+| **Telegram** | Cross-platform (mobile, desktop) | Mobile-first users | Bot token via BotFather |
 
 ### Setup
 
-**1. Create a Discord bot**
+**1. Set up your chosen channel**
 
-- Go to [Discord Developer Portal](https://discord.com/developers/applications)
-- Create an application, add a bot, copy the token
-- Invite the bot to your server with message permissions
-- In Claude Code, run the `/discord:configure` skill to save the token
-- Run `/discord:access` to approve your channel
+<details>
+<summary><b>Option A: Discord</b> (recommended for Linux)</summary>
+
+1. Go to [Discord Developer Portal](https://discord.com/developers/applications)
+2. Create an application, add a bot, copy the token
+3. Invite the bot to your server with message permissions
+4. In Claude Code, run the `/discord:configure` skill to save the token
+5. Run `/discord:access` to approve your channel
+
+</details>
+
+<details>
+<summary><b>Option B: iMessage</b> (macOS only)</summary>
+
+1. Ensure Messages.app is signed in with your Apple ID on the Mac running the daemon
+2. In Claude Code, the iMessage plugin auto-discovers your account — no token needed
+3. Send a message to the daemon's Apple ID to start communicating
+
+**Note:** Requires macOS. Won't work on Linux servers.
+
+</details>
+
+<details>
+<summary><b>Option C: Telegram</b></summary>
+
+1. Message [@BotFather](https://t.me/botfather) on Telegram to create a bot
+2. Copy the bot token
+3. In Claude Code, configure the Telegram plugin with your token
+4. Start a chat with your bot on Telegram
+
+</details>
 
 **2. Configure the MCP server**
 
@@ -394,7 +430,9 @@ Edit `.claude/skills/namoo/start.sh` — update `CLAUDE`, `PROJECT`, and the `PA
 **4. Start**
 
 ```bash
-bash .claude/skills/namoo/start.sh
+bash .claude/skills/namoo/start.sh              # default: Discord
+bash .claude/skills/namoo/start.sh imessage      # use iMessage (macOS only)
+bash .claude/skills/namoo/start.sh telegram      # use Telegram
 ```
 
 ### Scheduled Tasks

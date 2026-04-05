@@ -1,12 +1,40 @@
 #!/bin/bash
-# Namoo — start Claude Code daemon in tmux with Discord
+# Namoo — start Claude Code daemon in tmux
 # Launches from project root so .claude/skills/ are auto-discovered.
-SESSION="namoo"
-CLAUDE="/home/yoo/.local/bin/claude"
-PROJECT="/home/yoo/project/AI-secretary"
+#
+# Communication channel (choose one):
+#   discord  — cross-platform, works on Linux servers (default)
+#   imessage — Apple ecosystem, zero config, requires macOS
+#   telegram — cross-platform, needs bot token
+#
+# Usage:
+#   ./start.sh              # uses default (discord)
+#   ./start.sh imessage     # use iMessage
+#   ./start.sh telegram     # use Telegram
 
-export PATH="/home/yoo/.local/bin:/home/yoo/anaconda3/envs/ai-secretary/bin:/home/yoo/.nvm/versions/node/v24.13.0/bin:/usr/local/bin:/usr/bin:/bin"
-export HOME="/home/yoo"
+SESSION="namoo"
+CHANNEL="${1:-discord}"
+
+# Auto-detect paths (override with environment variables if needed)
+CLAUDE="${NAMOO_CLAUDE:-$(command -v claude)}"
+PROJECT="${NAMOO_PROJECT:-$(cd "$(dirname "$0")/../../.." && pwd)}"
+
+if [ -z "$CLAUDE" ]; then
+    echo "Error: 'claude' not found in PATH. Set NAMOO_CLAUDE=/path/to/claude"
+    exit 1
+fi
+
+# Validate channel choice
+case "$CHANNEL" in
+    discord)  CHANNEL_FLAG="plugin:discord@claude-plugins-official" ;;
+    imessage) CHANNEL_FLAG="plugin:imessage@claude-plugins-official" ;;
+    telegram) CHANNEL_FLAG="plugin:telegram@claude-plugins-official" ;;
+    *)
+        echo "Unknown channel: $CHANNEL"
+        echo "Supported: discord, imessage, telegram"
+        exit 1
+        ;;
+esac
 
 # Kill any existing session
 tmux kill-session -t "$SESSION" 2>/dev/null
@@ -14,16 +42,24 @@ tmux kill-session -t "$SESSION" 2>/dev/null
 # Launch from project root so skills + CLAUDE.md auto-load
 cd "$PROJECT"
 
+# Read vault path from config
+VAULT=$(python3 -c "import yaml; print(yaml.safe_load(open('config/config.yaml'))['vault_path'])" 2>/dev/null)
+if [ -z "$VAULT" ]; then
+    echo "Warning: Could not read vault_path from config/config.yaml"
+fi
 # Copy profiles from vault (source of truth) into skill directory for context at startup
-VAULT="/home/yoo/obsidian/Study"
-cp -f "$VAULT/Agent/behavioral_profile.md" .claude/skills/namoo/behavioral_profile.md 2>/dev/null || true
-cp -f "$VAULT/Agent/interest_profile.md" .claude/skills/namoo/interest_profile.md 2>/dev/null || true
-cp -f "$VAULT/Agent/research_status.md" .claude/skills/namoo/research_status.md 2>/dev/null || true
+if [ -n "$VAULT" ] && [ -d "$VAULT/Agent" ]; then
+    cp -f "$VAULT/Agent/behavioral_profile.md" .claude/skills/namoo/behavioral_profile.md 2>/dev/null || true
+    cp -f "$VAULT/Agent/interest_profile.md" .claude/skills/namoo/interest_profile.md 2>/dev/null || true
+    cp -f "$VAULT/Agent/research_status.md" .claude/skills/namoo/research_status.md 2>/dev/null || true
+fi
+
+echo "Starting Namoo daemon with $CHANNEL channel..."
 
 tmux new-session -d -s "$SESSION" -x 200 -y 50 \
     "$CLAUDE \
         --model claude-opus-4-6 \
-        --channels plugin:discord@claude-plugins-official \
+        --channels $CHANNEL_FLAG \
         --dangerously-skip-permissions \
         --mcp-config $PROJECT/.claude/skills/namoo/mcp.json"
 
