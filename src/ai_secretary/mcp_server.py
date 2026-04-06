@@ -787,7 +787,8 @@ def behavioral_profile(action: str = "show") -> str:
             "update"     — incremental update via local LLM (7-day window)
             "regenerate" — full rebuild via Claude CLI (30-day window)
     """
-    cfg = _load_config()
+    from ai_secretary.config import load_config
+    cfg = load_config()
 
     if action == "show":
         from ai_secretary.analysis.activity_insights import load_behavioral_profile
