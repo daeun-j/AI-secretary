@@ -386,14 +386,20 @@ def gather_ticktick_context(
         return empty
 
 
-def _gather_ticktick_completed(days: int = 7, cutoff_str: str | None = None) -> list[dict]:
+def _gather_ticktick_completed(
+    days: int = 7,
+    cutoff_str: str | None = None,
+    end_str: str | None = None,
+) -> list[dict]:
     """Gather recently completed TickTick tasks.
 
     Uses the ``/project/all/completed`` endpoint via ``get_completed_tasks``.
 
     Args:
         days: Look-back window in days (fallback if cutoff_str not provided).
-        cutoff_str: Explicit cutoff date as ``YYYY-MM-DD`` string.
+        cutoff_str: Window start date as ``YYYY-MM-DD`` string.
+        end_str: Window end date as ``YYYY-MM-DD`` string (inclusive).
+            If not provided, defaults to today.
 
     Returns:
         List of completed task dicts, or empty list.
@@ -405,12 +411,12 @@ def _gather_ticktick_completed(days: int = 7, cutoff_str: str | None = None) -> 
             return []
 
         if cutoff_str:
-            look_back = (datetime.now() - datetime.strptime(cutoff_str, "%Y-%m-%d")).days
-            look_back = max(look_back, 1)
+            raw = get_completed_tasks(
+                start_date=cutoff_str,
+                end_date=end_str or datetime.now().strftime("%Y-%m-%d"),
+            )
         else:
-            look_back = days
-
-        raw = get_completed_tasks(days=look_back)
+            raw = get_completed_tasks(days=days)
         completed: list[dict] = []
         for task in raw:
             completed_date = (task.get("completedTime", "") or "")[:10]
@@ -1997,7 +2003,8 @@ def generate_weekly_report(
 
     vault_activity = gather_vault_activity(vault_path, project_names, cutoff=week_start)
     tt = gather_ticktick_context(deadline_only=False, horizon_days=None)  # Include ALL tasks for weekly
-    tt_completed = _gather_ticktick_completed(cutoff_str=week_start_str)
+    week_end_str = (week_start + timedelta(days=6)).strftime("%Y-%m-%d")
+    tt_completed = _gather_ticktick_completed(cutoff_str=week_start_str, end_str=week_end_str)
 
     # Project changes (this week: Monday to now)
     project_changes = _gather_project_changes(vault_path, project_names, cutoff=week_start)
@@ -2426,7 +2433,8 @@ def generate_monthly_report(
 
     vault_activity = gather_vault_activity(vault_path, project_names, cutoff=month_start)
     tt = gather_ticktick_context(deadline_only=False, horizon_days=None)
-    tt_completed = _gather_ticktick_completed(cutoff_str=month_start_str)
+    month_end_str = month_end.strftime("%Y-%m-%d")
+    tt_completed = _gather_ticktick_completed(cutoff_str=month_start_str, end_str=month_end_str)
 
     # Project changes (this month)
     project_changes = _gather_project_changes(vault_path, project_names, cutoff=month_start)

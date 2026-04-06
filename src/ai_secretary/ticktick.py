@@ -459,17 +459,29 @@ def get_overdue_tasks() -> list[dict]:
     return result
 
 
-def get_completed_tasks(days: int = 7) -> list[dict]:
-    """Get tasks completed within the last N days.
+def get_completed_tasks(
+    days: int = 7,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[dict]:
+    """Get tasks completed within a date range.
 
     Uses ``POST /task/completed`` with a JSON body containing ``from``/``to``
     date range.  The ``/project/{id}/data`` endpoint only returns active tasks.
-    """
-    now = datetime.now(tz=timezone.utc)
-    cutoff = now - timedelta(days=days)
 
-    from_str = cutoff.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
-    to_str = now.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    Args:
+        days: Look-back window in days (fallback if start_date/end_date not given).
+        start_date: Explicit start as ``YYYY-MM-DD`` (inclusive).
+        end_date: Explicit end as ``YYYY-MM-DD`` (inclusive, end-of-day).
+    """
+    if start_date and end_date:
+        from_str = f"{start_date}T00:00:00.000+0000"
+        to_str = f"{end_date}T23:59:59.000+0000"
+    else:
+        now = datetime.now(tz=timezone.utc)
+        cutoff = now - timedelta(days=days)
+        from_str = cutoff.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+        to_str = now.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
 
     data = _api_post("/task/completed", {"from": from_str, "to": to_str})
     if not data or not isinstance(data, list):
