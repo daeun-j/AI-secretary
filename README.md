@@ -218,7 +218,34 @@ The questionnaire asks about:
 
 This creates `Agent/research_status.md` in your vault, which Namoo uses alongside the behavioral and interest profiles to provide contextual research consulting — e.g., prioritizing projects with upcoming deadlines, suggesting next steps based on your publication pipeline.
 
-### 7. Profile Lifecycle
+### 7. Wiki (knowledge synthesis)
+
+The Wiki is a persistent, compounding knowledge layer in your vault. It automatically extracts key concepts, methods, and entities from all your notes and creates interlinked wiki pages — so accumulated knowledge is pre-compiled, not re-derived on every query.
+
+```bash
+namoo-ai wiki generate         # first run (~20 min, uses Claude CLI)
+```
+
+This scans all `.md` files in your vault, extracts topics in parallel (5 Claude CLI workers), deduplicates them, and synthesizes a wiki page for each. Pages go into `<vault>/Wiki/` with subdirectories: `concepts/`, `methods/`, `entities/`, `syntheses/`.
+
+After the initial generation, subsequent runs only process changed files:
+
+```bash
+namoo-ai wiki generate         # incremental (only new/modified files)
+namoo-ai wiki generate --model gemma  # faster using local Gemma 4
+namoo-ai wiki status           # check pages, pending changes
+namoo-ai wiki lint             # health check: orphans, stale pages, broken links
+namoo-ai wiki list             # list all wiki pages
+```
+
+The wiki integrates with the rest of the system:
+- **AI_Context generation** reads wiki pages for cross-project synthesis
+- **Weekly lint** runs automatically via the Namoo daemon scheduled tasks
+- **Namoo (Discord)** can create/update wiki pages via MCP tools: `wiki_write`, `wiki_search`, `wiki_lint`
+
+> Inspired by [Karpathy's LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) pattern — the LLM builds and maintains the wiki; you curate sources and ask questions.
+
+### 8. Profile Lifecycle
 
 Four profile files live in your vault at `Agent/`. They power personalized advice, chat context, and proactive behavior.
 

@@ -38,6 +38,9 @@ _TOOL_ACTIVITY_MAP: dict[str, tuple[str, str]] = {
     "behavioral_profile": ("admin", "Behavioral profile: {action}"),
     "period_report": ("report", "Generated period report {start_date} to {end_date}"),
     "open_questions": ("research_discussion", "Checked open questions for {project_name}"),
+    "wiki_write": ("admin", "Wiki page updated: {title} ({category})"),
+    "wiki_generate": ("admin", "Wiki generation (force={force})"),
+    "wiki_lint": ("admin", "Wiki lint check"),
 }
 
 
@@ -866,6 +869,321 @@ def log_interaction(
         return json.dumps({"status": "logged"})
     except Exception as e:
         return json.dumps({"error": str(e)})
+
+
+# ---------------------------------------------------------------------------
+# Health Check
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Wiki Tools
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def wiki_list(category: str = "") -> str:
+    """List all Wiki pages, optionally filtered by category.
+
+    Args:
+        category: Filter by category (concepts, methods, entities, syntheses).
+                  Leave empty for all pages.
+
+    Returns JSON array of wiki page summaries.
+    """
+    from ai_secretary.vault.wiki import list_wiki_pages
+
+    cfg = _get_cfg()
+    pages = list_wiki_pages(
+        Path(cfg.vault_path), category=category or None,
+    )
+    return json.dumps(pages, indent=2)
+
+
+@mcp.tool()
+def wiki_read(category: str, slug: str) -> str:
+    """Read a specific Wiki page by category and slug.
+
+    Args:
+        category: Page category (concepts, methods, entities, syntheses).
+        slug: Page slug (filename without .md extension).
+
+    Returns JSON with frontmatter metadata and body content.
+    """
+    from ai_secretary.vault.wiki import read_wiki_page
+
+    cfg = _get_cfg()
+    result = read_wiki_page(Path(cfg.vault_path), category, slug)
+    if result is None:
+        return json.dumps({"error": f"Page not found: {category}/{slug}"})
+    meta, body = result
+    return json.dumps({"metadata": meta, "content": body}, indent=2, default=str)
+
+
+@mcp.tool()
+def wiki_write(
+    category: str,
+    title: str,
+    content: str,
+    tags: str = "",
+    linked_papers: str = "",
+    projects: str = "",
+    summary: str = "",
+) -> str:
+    """Create or update a Wiki page.
+
+    Args:
+        category: Page category (concepts, methods, entities, syntheses).
+        title: Human-readable page title (e.g. "Diffusion Guidance").
+        content: Markdown body content. Use [[wikilinks]] to link to papers
+                 and other wiki pages.
+        tags: Comma-separated tags (e.g. "diffusion,guidance,classifier-free").
+        linked_papers: Comma-separated paper names referenced by this page.
+        projects: Comma-separated project names this page relates to.
+        summary: One-line summary for the wiki index.
+
+    Returns JSON with the written file path.
+    """
+    from ai_secretary.vault.wiki import write_wiki_page, rebuild_index, _slugify
+
+    cfg = _get_cfg()
+    slug = _slugify(title)
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+    paper_list = [p.strip() for p in linked_papers.split(",") if p.strip()] if linked_papers else []
+    project_list = [p.strip() for p in projects.split(",") if p.strip()] if projects else []
+
+    path = write_wiki_page(
+        vault_path=Path(cfg.vault_path),
+        category=category,
+        slug=slug,
+        title=title,
+        content=content,
+        tags=tag_list,
+        linked_papers=paper_list,
+        linked_pages=[],
+        projects=project_list,
+        summary=summary,
+    )
+    # Keep index up to date
+    rebuild_index(Path(cfg.vault_path))
+
+    _log_tool_activity("wiki_write", {"category": category, "title": title})
+    return json.dumps({"path": str(path), "slug": slug, "category": category})
+
+
+@mcp.tool()
+def wiki_search(query: str) -> str:
+    """Search Wiki pages by title, tags, and summary.
+
+    Args:
+        query: Search query (matched against title, tags, summary).
+
+    Returns JSON array of matching pages sorted by relevance.
+    """
+    from ai_secretary.vault.wiki import search_wiki_index
+
+    cfg = _get_cfg()
+    results = search_wiki_index(Path(cfg.vault_path), query)
+    # Remove internal score
+    for r in results:
+        r.pop("_score", None)
+    return json.dumps(results[:15], indent=2)
+
+
+@mcp.tool()
+def wiki_connections(project_name: str = "") -> str:
+    """Read persisted cross-paper connections from the Wiki.
+
+    Args:
+        project_name: Filter connections by project (optional).
+
+    Returns JSON with connection entries.
+    """
+    from ai_secretary.vault.wiki import read_connections
+
+    cfg = _get_cfg()
+    connections = read_connections(Path(cfg.vault_path))
+    if project_name:
+        connections = [
+            c for c in connections
+            if project_name.lower() in str(c).lower()
+        ]
+    return json.dumps(connections, indent=2)
+
+
+@mcp.tool()
+def wiki_generate(
+    force: bool = False,
+    max_topics: int = 50,
+    extract_model: str = "claude",
+) -> str:
+    """Generate or update Wiki pages by scanning the entire vault.
+
+    Three-phase pipeline:
+      1. Extract topics from all .md files (batched)
+      2. Merge/deduplicate topics via Claude CLI
+      3. Synthesize each topic into a wiki page via Claude CLI
+
+    Tracks file changes so subsequent runs only process new/modified files.
+
+    Args:
+        force: If True, reprocess all files (ignore state). Default False.
+        max_topics: Maximum number of topics to create pages for. Default 50.
+        extract_model: "claude" for high-quality initial generation (recommended
+                       for first run), or "gemma" for faster incremental updates.
+
+    Returns JSON with generation stats.
+    """
+    from ai_secretary.vault.wiki import generate_wiki
+
+    cfg = _get_cfg()
+    router = None
+    if extract_model == "gemma":
+        from ai_secretary.llm.router import LLMRouter
+        router = LLMRouter(cfg)
+
+    result = generate_wiki(
+        vault_path=Path(cfg.vault_path),
+        router=router,
+        force=force,
+        max_topics=max_topics,
+        extract_model=extract_model,
+    )
+    _log_tool_activity("wiki_generate", {"force": str(force)})
+    return json.dumps(result, indent=2)
+
+
+@mcp.tool()
+def wiki_lint() -> str:
+    """Run Wiki health checks: orphans, stale pages, missing pages, broken links.
+
+    Writes a health report to Wiki/_health_report.md and appends to the lint log.
+    Returns JSON with check results and suggested actions.
+    """
+    from ai_secretary.vault.wiki import run_full_lint
+
+    cfg = _get_cfg()
+    report = run_full_lint(Path(cfg.vault_path))
+    _log_tool_activity("wiki_lint", {})
+    return json.dumps(report, indent=2, default=str)
+
+
+@mcp.tool()
+def wiki_maintain() -> str:
+    """Run Wiki maintenance: lint + actionable fix instructions.
+
+    Runs the lint health check (free, no LLM calls), then returns a
+    structured list of issues with specific actions you should take to
+    fix them using the wiki_write tool.
+
+    Call this weekly. Read the returned actions, then use wiki_write
+    or wiki_generate to fix the issues.
+
+    Returns JSON with the lint report plus an "actions" list of
+    specific fix instructions.
+    """
+    from ai_secretary.vault.wiki import run_full_lint, read_wiki_page, _slugify
+
+    cfg = _get_cfg()
+    vault_path = Path(cfg.vault_path)
+    report = run_full_lint(vault_path)
+
+    actions = []
+
+    # Stale pages — need content refresh
+    for page in report.get("stale_pages", [])[:10]:
+        slug = page.get("slug", _slugify(page["title"]))
+        cat = page.get("category", "concepts")
+        existing = read_wiki_page(vault_path, cat, slug)
+        if existing:
+            actions.append({
+                "type": "update_stale",
+                "priority": "medium",
+                "instruction": (
+                    f"Wiki page '{page['title']}' ({cat}) hasn't been updated in "
+                    f"{page['days_stale']} days. Read it with wiki_read('{cat}', '{slug}'), "
+                    f"check if the content is still accurate given recent vault changes, "
+                    f"and update it with wiki_write if needed."
+                ),
+            })
+
+    # Missing pages — referenced but don't exist
+    for page in report.get("missing_pages", [])[:10]:
+        actions.append({
+            "type": "create_missing",
+            "priority": "low",
+            "instruction": (
+                f"'{page['missing_link']}' is referenced from wiki page '{page['from']}' "
+                f"but doesn't exist. Consider creating it with wiki_write if it's an "
+                f"important concept, or remove the broken wikilink."
+            ),
+        })
+
+    # Empty/stub pages — need content
+    for page in report.get("empty_pages", [])[:10]:
+        actions.append({
+            "type": "fill_stub",
+            "priority": "medium",
+            "instruction": (
+                f"Wiki page '{page['title']}' ({page['category']}) is a stub (<100 chars). "
+                f"Search the vault for relevant content about this topic and expand the page "
+                f"using wiki_write."
+            ),
+        })
+
+    # Orphan pages — consider linking or removing
+    orphan_count = len(report.get("orphan_pages", []))
+    if orphan_count > 5:
+        actions.append({
+            "type": "link_orphans",
+            "priority": "low",
+            "instruction": (
+                f"{orphan_count} wiki pages have no inbound links. When writing or updating "
+                f"other pages, look for opportunities to link to these orphans."
+            ),
+        })
+
+    report["actions"] = actions
+    report["actions_count"] = len(actions)
+
+    # Save dated report to 99. Logs/Health/
+    try:
+        logs_dir = vault_path / "99. Logs" / "Health"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        date_str = datetime.now().strftime("%Y-%m-%d_%H%M")
+        log_path = logs_dir / f"{date_str}_wiki_maintain.md"
+
+        lines = [f"# Wiki Maintenance — {date_str}\n\n"]
+        lines.append(f"**{report['summary']}**\n\n")
+
+        if actions:
+            lines.append(f"## Actions ({len(actions)})\n\n")
+            for a in actions:
+                lines.append(f"- [{a['priority']}] **{a['type']}**: {a['instruction']}\n")
+            lines.append("\n")
+
+        if report.get("orphan_pages"):
+            lines.append(f"## Orphan Pages ({len(report['orphan_pages'])})\n\n")
+            for o in report["orphan_pages"]:
+                lines.append(f"- {o['title']} ({o['category']})\n")
+            lines.append("\n")
+
+        if report.get("broken_links"):
+            lines.append(f"## Broken Links ({len(report['broken_links'])})\n\n")
+            for b in report["broken_links"]:
+                lines.append(f"- `{b['missing_link']}` in {b['from']}\n")
+            lines.append("\n")
+
+        if not report.get("issues"):
+            lines.append("All healthy — no issues found.\n")
+
+        log_path.write_text("".join(lines), encoding="utf-8")
+        report["log_path"] = str(log_path)
+    except Exception:
+        pass  # Never let logging break the tool
+
+    _log_tool_activity("wiki_lint", {})
+    return json.dumps(report, indent=2, default=str)
 
 
 # ---------------------------------------------------------------------------

@@ -22,6 +22,15 @@ Study/
       AI_Discussion/            # Saved chat discussions
     idea/
       <InterestName>/           # Personal interests output
+  Wiki/                          # LLM-maintained knowledge synthesis layer
+    index.md                     # Auto-generated catalog of all wiki pages
+    connections.md               # Persisted cross-paper relationships
+    _health_report.md            # Latest lint results (overwritten each run)
+    _lint_log.md                 # Chronological lint history
+    concepts/                    # Concept pages (e.g. diffusion_guidance.md)
+    methods/                     # Method pages (e.g. score_matching.md)
+    entities/                    # Dataset/benchmark/author pages
+    syntheses/                   # Promoted analyses & comparisons
   1. Report/
     1.Daily/                    # Daily reports (YYYY-MM-DD.md)
     2.Weekly/                   # Weekly reports (YYYY-WNN.md)
@@ -30,6 +39,9 @@ Study/
   Annotations/
     <TopicFolder>/              # e.g., Motion/, Diffusion/, 3D CV/
       <PaperName>.md            # Paper annotations with frontmatter
+  99. Logs/
+    raw/                         # Daily activity logs (YYYY-MM-DD.md)
+    Health/                      # Wiki maintenance reports (YYYY-MM-DD_HHMM_wiki_maintain.md)
   Zotero.bib                    # Bibliography for deduplication
 ```
 

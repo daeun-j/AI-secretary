@@ -60,6 +60,18 @@ No MCP tools needed.
 |------|------|-------------|
 | `log_reflection(text, type?)` | text + daily/weekly/monthly | Append to report's ## Reflection section |
 
+## Wiki (knowledge synthesis layer)
+
+| Tool | Args | Description |
+|------|------|-------------|
+| `wiki_list(category?)` | concepts/methods/entities/syntheses | List all wiki pages (optionally filtered) |
+| `wiki_read(category, slug)` | category + slug | Read a specific wiki page (frontmatter + body) |
+| `wiki_write(category, title, content, tags?, linked_papers?, projects?, summary?)` | see args | Create or update a wiki page; auto-rebuilds index |
+| `wiki_search(query)` | search string | Search wiki by title, tags, summary |
+| `wiki_connections(project_name?)` | optional project filter | Read persisted cross-paper connections |
+| `wiki_lint()` | | Health check: orphans, stale pages, missing pages, broken links |
+| `wiki_maintain()` | | Lint + actionable fix instructions (used by health check cron) |
+
 ## Behavioral Profile
 
 | Tool | Args | Description |

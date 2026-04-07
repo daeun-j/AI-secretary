@@ -119,10 +119,11 @@ class ProjectContext:
     ) -> tuple[str, str]:
         """Generate AI context summary for the project.
 
-        Reads only these files (nothing else):
+        Reads these files:
           1. Idea files (full content, no truncation)
           2. Project Tracker (full content + [[wikilinks]] resolved)
           3. Reference.md (full content, no wikilink resolution)
+          4. Wiki synthesis (cross-project concept summaries, if Wiki exists)
 
         Returns (summary_text, phase).
         """
@@ -164,6 +165,16 @@ class ProjectContext:
                 )
             except OSError:
                 pass
+
+        # --- 4. Wiki synthesis (cross-project knowledge) ---
+        if vault_path:
+            try:
+                from ai_secretary.vault.wiki import get_wiki_context
+                wiki_ctx = get_wiki_context(vault_path, self.project.name)
+                if wiki_ctx:
+                    file_contents += f"\n{wiki_ctx}\n"
+            except Exception:
+                pass  # Wiki not yet initialized — no problem
 
         prompt = CONTEXT_SUMMARY_PROMPT.format(
             project_name=self.project.name,

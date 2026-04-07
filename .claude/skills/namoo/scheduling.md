@@ -94,10 +94,11 @@ Namoo health check — diagnose, fix, then report.
    - "Profiles" stale → call behavioral_profile MCP tool with action='update'
    - "Vault Mount" fail → cannot self-heal, just alert
    - "Ollama" fail → cannot self-heal, just alert
-3. After fix attempts, run health_check again to verify.
-4. List active crons (CronList) and verify all 6 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
-5. Send Discord message:
+3. Call wiki_maintain MCP tool (free lint, no LLM). If actions_count > 0, fix medium/high priority issues using wiki_read + wiki_write. Skip low priority.
+4. After fix attempts, run health_check again to verify.
+5. List active crons (CronList) and verify all 6 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
+6. Send Discord message:
    - If all healthy (before or after fixes): brief "All systems healthy" (one line, no noise)
-   - If fixes were applied: report what was broken and what was fixed
+   - If fixes were applied: report what was broken and what was fixed (include wiki fixes)
    - If issues remain unfixed: alert with details and ask user to investigate
 ```

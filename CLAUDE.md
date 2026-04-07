@@ -31,7 +31,7 @@ Namoo is the always-on AI research secretary. It runs as a Claude Code skill
 | `Doc/architecture.md` | System architecture, module map, design patterns |
 | `Doc/api-reference.md` | All functions/classes by module with signatures |
 | `Doc/cli-reference.md` | Every CLI command with options |
-| `Doc/mcp-tools.md` | All 18 MCP server tools with args |
+| `Doc/mcp-tools.md` | All MCP server tools with args |
 | `Doc/vault-structure.md` | Obsidian vault layout, frontmatter formats |
 | `Doc/namoo.md` | Namoo secretary: architecture, skill structure, Discord workflows, scheduling, config |
 
@@ -40,7 +40,7 @@ Namoo is the always-on AI research secretary. It runs as a Claude Code skill
 ```
 src/ai_secretary/
   cli.py, config.py, mcp_server.py, reports.py, ticktick.py, interests.py, calendar.py
-  vault/   — models.py, reader.py, writer.py, obsidian_cli.py
+  vault/   — models.py, reader.py, writer.py, wiki.py, obsidian_cli.py
   llm/     — base.py, router.py, gemini.py, openai_client.py, ollama_client.py
   arxiv/   — search.py
   scholar/ — search.py
@@ -68,11 +68,24 @@ config/                — Project config, personas, interest profile, reading t
 - Config: `config/config.yaml` (tracked) + `.env/secrets.yaml` (gitignored, merged at load)
 - Personas: `config/personas/` (6 role .md files, referenced by filename in config.yaml)
 
+## Wiki Layer
+
+The Wiki (`vault/wiki.py`) is a persistent knowledge synthesis layer in the vault.
+LLM-maintained concept/method/entity/synthesis pages that compound over time.
+
+- **Module**: `src/ai_secretary/vault/wiki.py` — page CRUD, index, connections, lint
+- **MCP tools**: `wiki_list`, `wiki_read`, `wiki_write`, `wiki_search`, `wiki_connections`, `wiki_lint`
+- **Vault location**: `Study/Wiki/` with subdirs: concepts/, methods/, entities/, syntheses/
+- **Integration**: Wiki context feeds into AI_Context generation (`memory/context.py`)
+- **Lint**: Weekly health check via scheduled task — orphans, stale pages, broken links
+- **Connections**: `find_connections()` results can be persisted via `persist_connections()`
+
 ## When Modifying
 
 - CLI commands/features → update `Doc/cli-reference.md` and `README.md`
 - MCP tools → update `Doc/mcp-tools.md`
 - Architecture changes → update `Doc/architecture.md`
+- Wiki changes → update `Doc/vault-structure.md` and `Doc/mcp-tools.md`
 - Vault format changes → update `Doc/vault-structure.md`
 - Namoo skill/daemon → update `Doc/namoo.md` and `.claude/skills/namoo/`
 - Config paths → update `config.py` (PROJECT_ROOT-based paths)

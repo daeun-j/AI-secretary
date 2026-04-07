@@ -101,6 +101,19 @@ Backends: `gemini` (default), `claude`, `api`
 | `namoo-ai vault index` | `--force` | Index vault with qmd for semantic search |
 | `namoo-ai vault search QUERY` | `--mode M -n NUM -c COLLECTION` | Semantic search (hybrid/semantic/keyword) |
 
+## Wiki
+
+| Command | Options | Description |
+|---------|---------|-------------|
+| `namoo-ai wiki generate` | `--force --max-topics N --model claude\|gemma` | Generate wiki from vault content |
+| `namoo-ai wiki lint` | | Health check: orphans, stale, broken links |
+| `namoo-ai wiki list` | `-c CATEGORY` | List all wiki pages |
+| `namoo-ai wiki status` | | Show wiki stats and pending changes |
+
+First run: `namoo-ai wiki generate` (uses Claude CLI, ~20 min)
+Incremental: `namoo-ai wiki generate` (only processes changed files)
+Fast mode: `namoo-ai wiki generate --model gemma` (uses local Gemma 4)
+
 ## Research Questions
 
 | Command | Options | Description |

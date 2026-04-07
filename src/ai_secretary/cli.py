@@ -5058,5 +5058,170 @@ def idea_promote(ctx, name, project_name, no_search, no_auto):
 
 
 
+@cli.group()
+def wiki():
+    """Wiki — persistent knowledge synthesis layer."""
+    pass
+
+
+@wiki.command("generate")
+@click.option("--force", is_flag=True, help="Reprocess all files, ignore state")
+@click.option("--max-topics", default=50, help="Max topics to generate pages for")
+@click.option(
+    "--model",
+    type=click.Choice(["claude", "gemma"], case_sensitive=False),
+    default="claude",
+    help="Extraction model: claude (high quality) or gemma (faster)",
+)
+@click.pass_context
+def wiki_generate_cmd(ctx, force, max_topics, model):
+    """Generate wiki pages from vault content.
+
+    Scans all .md files in the vault, extracts key concepts/methods/entities,
+    and synthesizes a wiki page for each topic.
+
+    First run uses --model=claude (default) for high-quality output.
+    Subsequent runs only process changed files.
+
+    \b
+    Examples:
+      namoo-ai wiki generate              # incremental update
+      namoo-ai wiki generate --force      # full rebuild
+      namoo-ai wiki generate --model gemma  # faster, lower quality
+    """
+    cfg = _get_config(ctx.obj.get("config_path"))
+
+    router = None
+    if model == "gemma":
+        router = _get_router(cfg)
+
+    from ai_secretary.vault.wiki import generate_wiki
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Generating wiki...", total=None)
+
+        def on_progress(stage, detail):
+            progress.update(task, description=f"[{stage}] {detail}")
+
+        result = generate_wiki(
+            vault_path=Path(cfg.vault_path),
+            router=router,
+            force=force,
+            max_topics=max_topics,
+            extract_model=model,
+            progress_callback=on_progress,
+        )
+
+    console.print()
+    console.print(f"[green]Wiki generation complete![/green]")
+    console.print(f"  Files scanned: {result['files_scanned']}")
+    console.print(f"  Files processed: {result['files_processed']}")
+    console.print(f"  Topics extracted: {result['topics_extracted']}")
+    console.print(f"  Pages created: {result['pages_created']}")
+    console.print(f"  Pages updated: {result['pages_updated']}")
+    wiki_path = Path(cfg.vault_path) / "Wiki"
+    console.print(f"  Wiki location: {wiki_path}")
+
+    _log_cli(
+        "wiki generate", "admin",
+        f"Wiki generated: {result['pages_created']} created, {result['pages_updated']} updated",
+    )
+
+
+@wiki.command("lint")
+@click.pass_context
+def wiki_lint_cmd(ctx):
+    """Run wiki health checks and generate report.
+
+    Checks for orphan pages, stale pages, broken links, and missing pages.
+    Results written to Wiki/_health_report.md.
+    """
+    cfg = _get_config(ctx.obj.get("config_path"))
+
+    from ai_secretary.vault.wiki import run_full_lint
+
+    report = run_full_lint(Path(cfg.vault_path))
+
+    console.print(f"\n[bold]{report['summary']}[/bold]")
+    if report.get("issues"):
+        for issue in report["issues"]:
+            console.print(f"  [yellow]• {issue}[/yellow]")
+    else:
+        console.print("  [green]All healthy![/green]")
+
+    _log_cli("wiki lint", "admin", report["summary"])
+
+
+@wiki.command("list")
+@click.option("-c", "--category", default="", help="Filter by category (concepts/methods/entities/syntheses)")
+@click.pass_context
+def wiki_list_cmd(ctx, category):
+    """List all wiki pages."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+
+    from ai_secretary.vault.wiki import list_wiki_pages
+
+    pages = list_wiki_pages(Path(cfg.vault_path), category=category or None)
+    if not pages:
+        console.print("[dim]No wiki pages found. Run 'namoo-ai wiki generate' to create them.[/dim]")
+        return
+
+    table = Table(title=f"Wiki Pages ({len(pages)})", show_lines=False)
+    table.add_column("Title", style="bold")
+    table.add_column("Category")
+    table.add_column("Summary")
+    table.add_column("Updated")
+
+    for p in sorted(pages, key=lambda x: (x["category"], x["title"])):
+        table.add_row(
+            p["title"],
+            p["category"],
+            (p.get("summary", "") or "")[:60],
+            p.get("updated", ""),
+        )
+
+    console.print(table)
+
+
+@wiki.command("status")
+@click.pass_context
+def wiki_status_cmd(ctx):
+    """Show wiki status and stats."""
+    cfg = _get_config(ctx.obj.get("config_path"))
+    vault_path = Path(cfg.vault_path)
+    wiki_path = vault_path / "Wiki"
+
+    if not wiki_path.exists():
+        console.print("[yellow]Wiki not initialized.[/yellow]")
+        console.print("Run [bold]namoo-ai wiki generate[/bold] to create it.")
+        return
+
+    from ai_secretary.vault.wiki import list_wiki_pages, WikiState, scan_vault_files
+
+    pages = list_wiki_pages(vault_path)
+    state = WikiState(vault_path)
+    all_files = scan_vault_files(vault_path)
+    changed = state.get_changed_files(all_files)
+
+    from collections import Counter
+    cats = Counter(p["category"] for p in pages)
+
+    console.print(f"\n[bold]Wiki Status[/bold]")
+    console.print(f"  Location: {wiki_path}")
+    console.print(f"  Total pages: {len(pages)}")
+    for cat in ["concepts", "methods", "entities", "syntheses"]:
+        if cats[cat]:
+            console.print(f"    {cat}: {cats[cat]}")
+    console.print(f"  Last generated: {state.last_generation or 'never'}")
+    console.print(f"  Vault files: {len(all_files)}")
+    console.print(f"  Changed since last run: {len(changed)}")
+    if changed:
+        console.print(f"  [yellow]→ Run 'namoo-ai wiki generate' to update[/yellow]")
+
+
 if __name__ == "__main__":
     cli()
