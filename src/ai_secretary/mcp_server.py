@@ -1148,7 +1148,7 @@ def wiki_maintain() -> str:
 
     # Save dated report to 99. Logs/Health/
     try:
-        logs_dir = vault_path / "99. Logs" / "Health"
+        logs_dir = vault_path / "99. Logs" / "health"
         logs_dir.mkdir(parents=True, exist_ok=True)
         date_str = datetime.now().strftime("%Y-%m-%d_%H%M")
         log_path = logs_dir / f"{date_str}_wiki_maintain.md"

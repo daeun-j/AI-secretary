@@ -41,7 +41,7 @@ Study/
       <PaperName>.md            # Paper annotations with frontmatter
   99. Logs/
     raw/                         # Daily activity logs (YYYY-MM-DD.md)
-    Health/                      # Wiki maintenance reports (YYYY-MM-DD_HHMM_wiki_maintain.md)
+    health/                      # Wiki maintenance reports (YYYY-MM-DD_HHMM_wiki_maintain.md)
   Zotero.bib                    # Bibliography for deduplication
 ```
 
