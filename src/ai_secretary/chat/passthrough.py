@@ -35,7 +35,7 @@ def run_passthrough_mode(
     consistent and supports /save, /clear, /add, /exit.
     """
     console.print(f"\n[bold cyan]Chat — {backend.name} CLI[/bold cyan]")
-    console.print("[dim]Commands: /add, /save, /clear, /exit[/dim]")
+    console.print("[dim]Commands: /add, /save, /summary, /clear, /exit[/dim]")
     console.print()
 
     history: list[dict[str, str]] = []
@@ -76,6 +76,47 @@ def run_passthrough_mode(
             )
             last_saved_index = len(history)
             console.print(f"  [green]Saved to: {save_path}[/green]")
+
+            # Update rolling per-project summary so the next chat session
+            # starts with conversational continuity. Runs locally via Gemma;
+            # never blocks or clobbers on failure.
+            try:
+                from ai_secretary.chat.summary import update_rolling_summary
+                with Progress(
+                    SpinnerColumn(), TextColumn("{task.description}"),
+                    console=console, transient=True,
+                ) as progress:
+                    progress.add_task("Refreshing rolling summary (Gemma)...", total=None)
+                    summary_path, _body, wc = update_rolling_summary(
+                        project_path=project_path,
+                        project_name=project_name,
+                        new_messages=new_messages,
+                        discussion_folder=discussion_folder,
+                    )
+                if summary_path:
+                    console.print(
+                        f"  [dim]Summary refreshed ({wc} words) — "
+                        f"[[_rolling_summary]]. Use /summary to view.[/dim]"
+                    )
+            except Exception as exc:
+                console.print(f"  [yellow]Summary refresh failed: {exc}[/yellow]")
+            continue
+
+        if stripped == "/summary":
+            try:
+                from ai_secretary.chat.summary import load_rolling_summary
+                body = load_rolling_summary(project_path, discussion_folder)
+                if not body:
+                    console.print(
+                        "  [dim]No rolling summary yet. Save a conversation "
+                        "with /save to create one.[/dim]"
+                    )
+                else:
+                    console.print()
+                    console.print(Markdown(body))
+                    console.print()
+            except Exception as exc:
+                console.print(f"  [yellow]Could not load summary: {exc}[/yellow]")
             continue
 
         if stripped.startswith("/add"):
@@ -104,7 +145,8 @@ def run_passthrough_mode(
             console.print("  [dim]/add URL — fetch web page and add to conversation[/dim]")
             console.print("  [dim]/add [[Paper]] — load a paper from vault Annotations[/dim]")
             console.print("  [dim]/add filename.md — load a markdown file from vault[/dim]")
-            console.print("  [dim]/save    — save conversation[/dim]")
+            console.print("  [dim]/save    — save conversation + refresh rolling summary[/dim]")
+            console.print("  [dim]/summary — view current rolling summary (cross-session)[/dim]")
             console.print("  [dim]/clear   — clear conversation history[/dim]")
             console.print("  [dim]/exit    — quit chat[/dim]")
             continue

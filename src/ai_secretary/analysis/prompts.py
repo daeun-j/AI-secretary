@@ -447,6 +447,50 @@ FORMATTING RULE — CRITICAL:
 IDEA_ANALYSIS_PROMPT = ANALYSIS_STEP2_FORMULATION_PROMPT
 IDEA_ANALYSIS_DEEP_PROMPT = ANALYSIS_STEP2_DEEP_PROMPT
 
+CHAT_ROLLING_SUMMARY_PROMPT = """\
+You maintain a rolling research-conversation summary for a PhD student on
+project: {project_name}
+
+Your job is to produce a compact narrative of WHERE THIS RESEARCH DISCUSSION
+LEFT OFF so the next chat session can pick up the thread without asking
+"wait, what were we talking about?".
+
+PREVIOUS SUMMARY (may say "(none)" on the first save):
+{previous_summary}
+
+NEW CONVERSATION CHUNK (just saved by the researcher because they felt it
+was worth keeping):
+{new_chunk}
+
+Produce an UPDATED summary that:
+
+1. KEEPS items from the previous summary that are still relevant.
+2. MERGES new threads, decisions, and open questions from the new chunk.
+3. RETIRES items that were explicitly concluded, superseded, or pivoted away
+   from in the new chunk. Do NOT just append — actively replace stale content.
+4. Stays STRICTLY under {max_words} words total. Count carefully.
+5. Uses these four section headers exactly, in this order:
+
+   ## Topics
+   ## Decisions
+   ## Open threads
+   ## Referenced materials
+
+Style rules:
+
+- Write in NARRATIVE voice about WHAT was discussed and WHERE it left off.
+  Examples: "Critiqued E-M3RF for overlap handling", "Pivoted to learned
+  fracture priors after reading [[Paper_X]]", "Open: how to handle symmetric
+  fragments".
+- Do NOT write about the researcher's work patterns, habits, or behavior.
+  That belongs in the behavioral profile, not here.
+- Use [[wikilinks]] for papers, projects, and concepts when referenced.
+- Bullet points under each section. Max 5 bullets per section.
+- If a section has no content, write "- _(none)_" rather than omitting it.
+
+Output ONLY the four sections. No preamble, no frontmatter, no explanation.
+"""
+
 CONTEXT_SUMMARY_PROMPT = """\
 Summarize this research project's current state for future AI context.
 The Idea file and Progression files are provided in full — pay special attention to them.

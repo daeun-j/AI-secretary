@@ -61,6 +61,8 @@ def prepare_context_file(
     project_name: str,
     include_custom_commands: bool = True,
     include_vault_instructions: bool = True,
+    project_path: Path | None = None,
+    discussion_folder: str = "AI_Discussion",
 ) -> Path:
     """Write combined system prompt + persona + CLI instructions to a temp file.
 
@@ -72,6 +74,12 @@ def prepare_context_file(
         include_custom_commands: Whether to embed custom slash command instructions.
         include_vault_instructions: Whether to include CLI vault access instructions.
             Set False for API backends that don't have CLI tools.
+        project_path: Filesystem path to the project directory. If provided,
+            reads <project_path>/<discussion_folder>/_rolling_summary.md and
+            injects it as CONVERSATION HISTORY so the chat picks up from where
+            the last /save left off.
+        discussion_folder: Name of the AI discussion subfolder (matches
+            cfg.output.discussion_folder).
 
     Returns:
         Path to the temporary markdown file. Caller must clean up.
@@ -84,6 +92,27 @@ def prepare_context_file(
     # Persona
     if persona_text:
         sections.append(f"\n\nPERSONA:\n{persona_text}")
+
+    # Rolling conversation summary — cross-session continuity layer.
+    # This is the narrative "where did we leave off?" context, distinct from
+    # the behavioral profile (which captures user work patterns).
+    if project_path is not None:
+        try:
+            from ai_secretary.chat.summary import load_rolling_summary
+            summary_body = load_rolling_summary(project_path, discussion_folder)
+            if summary_body:
+                sections.append(
+                    "\n\nCONVERSATION HISTORY (from prior chat sessions on "
+                    f"this project — {project_name}):\n"
+                    "> The following is an LLM-maintained rolling summary of "
+                    "previous discussions the researcher saved. Use it to "
+                    "preserve continuity — pick up where we left off, don't "
+                    "re-introduce topics already decided, and reference the "
+                    "open threads when relevant.\n\n"
+                    f"{summary_body}\n"
+                )
+        except Exception:
+            pass  # Never let summary loading break chat startup
 
     # CLI-specific vault access (skip for API backends)
     if include_vault_instructions:

@@ -65,6 +65,22 @@ Entry point: `namoo-ai` (or `ai-secretary`)
 
 Backends: `gemini` (default), `claude`, `api`
 
+**In-session commands (passthrough mode):**
+
+| Command | Description |
+|---------|-------------|
+| `/add URL` or `/add [[Paper]]` or `/add file.md` | Load external context into conversation |
+| `/save` | Save conversation to `<project>/AI_Discussion/` and refresh the rolling summary (Gemma distills saved chunk + previous summary into ~400-word narrative stored at `_rolling_summary.md`) |
+| `/summary` | View the current rolling summary for this project. Loaded automatically at chat start so sessions pick up where the last `/save` left off. |
+| `/clear` | Clear in-session history (does not reset rolling summary) |
+| `/help` | Show command list |
+| `/exit` | Quit chat |
+
+The rolling summary is per-project and preserves the last 3 revisions in a
+`<details>` block for drift auditing. It is complementary to
+`search_interactions` (FTS5 keyword recall) and the behavioral profile
+(cross-source work-pattern analysis).
+
 ## Dashboard
 
 | Command | Description |

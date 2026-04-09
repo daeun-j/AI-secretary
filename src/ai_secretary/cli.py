@@ -3000,6 +3000,8 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 project_name=project_name,
                 include_custom_commands=False,
                 include_vault_instructions=(primary_type != "api"),
+                project_path=project.path,
+                discussion_folder=cfg.output.discussion_folder,
             )
             secondary_context = prepare_context_file(
                 system_prompt=EVALUATE_SYSTEM_PROMPT.format(
@@ -3011,6 +3013,8 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 project_name=project_name,
                 include_custom_commands=False,
                 include_vault_instructions=(secondary_type != "api"),
+                project_path=project.path,
+                discussion_folder=cfg.output.discussion_folder,
             )
 
             console.print(f"  [dim]Evaluate: {primary_backend.name} → {secondary_backend.name}[/dim]")
@@ -3047,10 +3051,12 @@ def chat(ctx, project_name, role, deep, backend, evaluate):
                 vault_path=cfg.vault_path,
                 project_name=project_name,
                 include_custom_commands=True,
+                project_path=project.path,
+                discussion_folder=cfg.output.discussion_folder,
             )
 
             console.print(f"  [dim]Backend: {cli_backend.name} CLI (passthrough)[/dim]")
-            console.print(f"  [dim]Commands: /save /exit (others handled by CLI)[/dim]")
+            console.print(f"  [dim]Commands: /save /summary /exit (others handled by CLI)[/dim]")
             console.print()
 
             run_passthrough_mode(
@@ -4899,10 +4905,12 @@ def idea_develop(ctx, name, role, backend):
             vault_path=cfg.vault_path,
             project_name=name,
             include_custom_commands=True,
+            project_path=vault_path / "Project" / "idea",
+            discussion_folder=cfg.output.discussion_folder,
         )
 
         console.print(f"[dim]Backend: {cli_backend.name} CLI (passthrough)[/dim]")
-        console.print("[dim]Commands: /save /exit (others handled by CLI)[/dim]\n")
+        console.print("[dim]Commands: /save /summary /exit (others handled by CLI)[/dim]\n")
 
         run_passthrough_mode(
             backend=cli_backend,
