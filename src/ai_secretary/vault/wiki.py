@@ -96,6 +96,135 @@ def read_wiki_page(vault_path: Path, category: str, slug: str) -> tuple[dict, st
     return parse_frontmatter(text)
 
 
+# ---------------------------------------------------------------------------
+# Timeline sections (LLM-maintained dated changelog per synthesis page)
+# ---------------------------------------------------------------------------
+
+TIMELINE_HEADING = "## Timeline"
+TIMELINE_MAX_ENTRIES = 40  # cap to keep pages from growing unbounded
+
+
+def append_timeline_entry(
+    vault_path: Path,
+    category: str,
+    slug: str,
+    entry: str,
+    *,
+    date: str | None = None,
+) -> Path | None:
+    """Append a dated entry to a wiki page's ``## Timeline`` section.
+
+    Creates the Timeline section if missing. Entries are stored as a bullet
+    list sorted newest-first, with a YYYY-MM-DD prefix. This replaces a
+    relational KG (idea #1 original) with the Karpathy LLM Wiki pattern —
+    temporal reasoning lives inside the synthesis page that owns the concept.
+
+    Args:
+        vault_path: Obsidian vault root
+        category: Wiki category (concepts/methods/entities/syntheses)
+        slug: Page slug (filename without .md)
+        entry: The changelog text to append (one line, no leading bullet)
+        date: Override the date prefix; defaults to today (YYYY-MM-DD)
+
+    Returns the page path on success, None if the page doesn't exist.
+    """
+    path = _wiki_root(vault_path) / category / f"{slug}.md"
+    if not path.exists():
+        return None
+
+    text = path.read_text(encoding="utf-8")
+    meta, body = parse_frontmatter(text)
+
+    date_prefix = date or datetime.now().strftime("%Y-%m-%d")
+    new_line = f"- {date_prefix} — {entry.strip()}"
+
+    lines = body.splitlines()
+    try:
+        heading_idx = lines.index(TIMELINE_HEADING)
+    except ValueError:
+        heading_idx = -1
+
+    if heading_idx < 0:
+        # No Timeline section yet — append to the end of the body
+        if body and not body.endswith("\n"):
+            body += "\n"
+        body += f"\n{TIMELINE_HEADING}\n\n{new_line}\n"
+    else:
+        # Find the section's extent: from heading to next ## or EOF
+        end_idx = len(lines)
+        for i in range(heading_idx + 1, len(lines)):
+            if lines[i].startswith("## "):
+                end_idx = i
+                break
+
+        # Existing bullet lines in the section
+        section_body = lines[heading_idx + 1:end_idx]
+        bullets = [ln for ln in section_body if ln.strip().startswith("- ")]
+        non_bullet_head = []
+        for ln in section_body:
+            if ln.strip().startswith("- "):
+                break
+            non_bullet_head.append(ln)
+
+        # Drop exact duplicate if present
+        bullets = [b for b in bullets if b.strip() != new_line.strip()]
+        bullets.append(new_line)
+
+        # Sort by leading YYYY-MM-DD date, newest first. Lines without a
+        # parseable date prefix sink to the bottom.
+        def _date_key(bullet: str) -> str:
+            s = bullet.strip().lstrip("- ").strip()
+            return s[:10] if len(s) >= 10 and s[4] == "-" and s[7] == "-" else "0000-00-00"
+        bullets.sort(key=_date_key, reverse=True)
+
+        if len(bullets) > TIMELINE_MAX_ENTRIES:
+            bullets = bullets[:TIMELINE_MAX_ENTRIES]
+
+        # Rebuild section
+        new_section: list[str] = [TIMELINE_HEADING]
+        # Preserve any intro text before the bullets (blank lines / prose)
+        if non_bullet_head and non_bullet_head[0].strip():
+            new_section.extend(non_bullet_head)
+        else:
+            new_section.append("")
+        new_section.extend(bullets)
+        new_section.append("")
+
+        lines = lines[:heading_idx] + new_section + lines[end_idx:]
+        body = "\n".join(lines)
+        if not body.endswith("\n"):
+            body += "\n"
+
+    # Touch updated timestamp
+    meta["updated"] = _now_str()
+    path.write_text(_frontmatter(meta) + body, encoding="utf-8")
+    return path
+
+
+def read_timeline(
+    vault_path: Path,
+    category: str,
+    slug: str,
+) -> list[str]:
+    """Read the bullet entries of a wiki page's ``## Timeline`` section."""
+    path = _wiki_root(vault_path) / category / f"{slug}.md"
+    if not path.exists():
+        return []
+    _, body = parse_frontmatter(path.read_text(encoding="utf-8"))
+    lines = body.splitlines()
+    try:
+        idx = lines.index(TIMELINE_HEADING)
+    except ValueError:
+        return []
+    out: list[str] = []
+    for ln in lines[idx + 1:]:
+        if ln.startswith("## "):
+            break
+        if ln.strip().startswith("- "):
+            out.append(ln.strip()[2:])
+    return out
+
+
 def write_wiki_page(
     vault_path: Path,
     category: str,

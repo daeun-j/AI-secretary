@@ -39,6 +39,8 @@ DO NOT call MCP tools for simple questions. Instead, read the relevant file:
 | "Latest analysis for X?" | `Project/X/AI_Analysis/` (latest file) |
 | "What do I know about topic Y?" | Call `wiki_search("Y")`, then `wiki_read` the top result |
 | "How does X connect to Y?" | Call `wiki_search` for both, read the Connection sections |
+| "When did we discuss Z?" | Call `search_interactions("Z")` — FTS5 over past Discord/CLI logs |
+| "What were we working on before restart?" | Call `session_recent(limit=2)` — reads PreCompact snapshots |
 
 For listing projects, read the directory: `ls Project/`
 
@@ -100,6 +102,25 @@ primary maintainer — keep it alive and accurate.
 2. `wiki_read(category, slug)` — read current content
 3. `wiki_write(category, title, content, ...)` — write updated content
    Keep the existing structure, add new information, update connections.
+
+**Timeline — record state changes (Karpathy LLM Wiki pattern, not a KG):**
+When a research conversation changes the *state* of a concept/project/method
+(pivot, breakthrough, blocker, new result, adopted technique), append a dated
+one-liner to that page's `## Timeline` section with `wiki_timeline_append`:
+- `wiki_timeline_append("concepts", "3d_reassembly", "Pivoted to learned
+  fracture priors after discussing [[Paper_X]]")`
+- `wiki_timeline_append("syntheses", "violin_score_guided", "First working
+  results — blocked on dataset curation")`
+
+The Timeline section replaces a separate temporal knowledge graph. When the
+user asks "what was I working on in January?" or "how did my approach evolve?",
+read the relevant page and scan its Timeline. No SQL, no triples — the synthesis
+page owns its own history. Entries are sorted newest-first automatically.
+
+**When NOT to append Timeline entries:**
+- Casual chat or unrelated topics
+- Restating what's already on the page (the helper dedupes exact matches anyway)
+- Small factual corrections — use `wiki_write` to update the body instead
 
 **Maintenance (automated via health check cron every 6 hours):**
 - `wiki_maintain` runs lint (free, no LLM) and returns actionable fixes

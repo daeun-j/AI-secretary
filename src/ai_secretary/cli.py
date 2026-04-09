@@ -4191,6 +4191,66 @@ def memory_update(ctx, project_name):
 
 
 @cli.group()
+def interactions():
+    """Cross-session interaction search (FTS5 index over activity logs)."""
+    pass
+
+
+@interactions.command("rebuild")
+def interactions_rebuild():
+    """Rebuild the FTS5 index from vault activity logs."""
+    from ai_secretary.memory.interactions_db import rebuild_from_vault
+    result = rebuild_from_vault()
+    console.print(
+        f"[green]Rebuilt[/green] interactions index: "
+        f"[cyan]{result['entries_indexed']}[/cyan] entries from "
+        f"[cyan]{result['files_scanned']}[/cyan] files"
+    )
+    console.print(f"[dim]{result['db_path']}[/dim]")
+
+
+@interactions.command("search")
+@click.argument("query")
+@click.option("--since", default=None, help="Start date YYYY-MM-DD")
+@click.option("--until", default=None, help="End date YYYY-MM-DD")
+@click.option("-p", "--project", default=None, help="Project filter")
+@click.option("-c", "--category", default=None, help="Category filter")
+@click.option("-n", "--limit", default=10, type=int)
+def interactions_search(query, since, until, project, category, limit):
+    """Search past interactions by keyword."""
+    from ai_secretary.memory.interactions_db import search
+    results = search(
+        query, since=since, until=until,
+        project=project, category=category, limit=limit,
+    )
+    if not results:
+        console.print(f"[yellow]No matches for:[/yellow] {query}")
+        return
+    for r in results:
+        header = f"[cyan]{r['ts'][:16]}[/cyan] | {r['source']} | {r['category']}"
+        if r["project"]:
+            header += f" | [magenta]{r['project']}[/magenta]"
+        console.print(header)
+        if r["summary"]:
+            console.print(f"  {r['summary']}")
+        if r["user_input"]:
+            snippet = r["user_input"][:160].replace("\n", " ")
+            console.print(f"  [dim]> {snippet}[/dim]")
+        console.print()
+
+
+@interactions.command("stats")
+def interactions_stats():
+    """Show index statistics."""
+    from ai_secretary.memory.interactions_db import stats
+    info = stats()
+    console.print(f"[green]Total entries:[/green] {info.get('total', 0)}")
+    console.print(f"[dim]First:[/dim] {info.get('first_ts', 'n/a')}")
+    console.print(f"[dim]Last:[/dim]  {info.get('last_ts', 'n/a')}")
+    console.print(f"[dim]DB:[/dim]    {info.get('db_path', '')}")
+
+
+@cli.group()
 def questions():
     """Research question tracking."""
     pass

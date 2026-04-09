@@ -48,6 +48,8 @@ For project analysis, use the CLI: `namoo-ai analyze -p <PROJECT> [--deep] [--mo
 | Tool | Args | Description |
 |------|------|-------------|
 | `search_vault(query, mode?, n?)` | query + hybrid/semantic/keyword + max_results | qmd semantic search |
+| `search_interactions(query, since?, until?, project?, category?, source?, limit?)` | query + filters | FTS5 search over Discord/CLI interaction logs. Cross-session recall. Backed by `.env/interactions.db` — rebuild with `namoo-ai interactions rebuild`. |
+| `session_recent(limit?)` | int (default 3) | Read most recent session snapshots from `<vault>/99. Logs/sessions/`. Written by PreCompact/SessionEnd hooks; used by daemon on wake-up for continuity. |
 
 ## Paper Management
 
@@ -71,6 +73,8 @@ No MCP tools needed.
 | `wiki_connections(project_name?)` | optional project filter | Read persisted cross-paper connections |
 | `wiki_lint()` | | Health check: orphans, stale pages, missing pages, broken links |
 | `wiki_maintain()` | | Lint + actionable fix instructions (used by health check cron) |
+| `wiki_timeline_append(category, slug, entry, date?)` | category + slug + one-line entry + optional YYYY-MM-DD | Append a dated changelog entry to a wiki page's `## Timeline` section. LLM-maintained temporal memory (Karpathy LLM Wiki pattern, no SQL). Entries auto-sorted newest-first, capped at 40. |
+| `wiki_timeline_read(category, slug)` | category + slug | Read the Timeline section entries of a wiki page. |
 
 ## Behavioral Profile
 

@@ -201,6 +201,17 @@ def log_activity(
         user_input=user_input or "", ai_response=ai_response or "",
     )
 
+    # Index into FTS5 (best-effort, never raises)
+    try:
+        from ai_secretary.memory.interactions_db import index_entry
+        index_entry(
+            ts=ts, source=source, category=category, summary=summary,
+            project=project, topics=topics,
+            user_input=user_input, ai_response=ai_response,
+        )
+    except Exception:
+        pass
+
     # Write to vault .md (primary)
     vault_path = _get_vault_log_path()
     if vault_path:

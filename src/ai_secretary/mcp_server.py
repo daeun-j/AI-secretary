@@ -832,6 +832,103 @@ def behavioral_profile(action: str = "show") -> str:
 
 
 @mcp.tool()
+def session_recent(limit: int = 3) -> str:
+    """Read the most recent session snapshots from the vault.
+
+    Session snapshots are written by the PreCompact/SessionEnd Claude Code hooks
+    at ``<vault>/99. Logs/sessions/`` — they preserve raw turns from the last
+    daemon session so continuity isn't lost on restart or context compaction.
+
+    Call this once at daemon wake-up to reconstruct "where we left off".
+
+    Args:
+        limit: Number of most recent snapshots to return (default 3).
+
+    Returns JSON array with ``file``, ``date``, ``event``, ``body`` for each.
+    """
+    try:
+        from ai_secretary.config import get_vault_logs_dir
+        cfg = _get_cfg()
+        sessions_dir = get_vault_logs_dir(cfg) / "sessions"
+        if not sessions_dir.exists():
+            return json.dumps({"count": 0, "snapshots": []})
+
+        files = sorted(
+            sessions_dir.glob("*.md"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )[:limit]
+
+        snapshots = []
+        for f in files:
+            try:
+                text = f.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            snapshots.append({
+                "file": str(f),
+                "name": f.name,
+                "mtime": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds"),
+                "body": text[:8000],  # cap to keep daemon wake-up cheap
+            })
+        return json.dumps({
+            "count": len(snapshots),
+            "snapshots": snapshots,
+        }, indent=2)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
+
+
+@mcp.tool()
+def search_interactions(
+    query: str,
+    since: str = "",
+    until: str = "",
+    project: str = "",
+    category: str = "",
+    source: str = "",
+    limit: int = 20,
+) -> str:
+    """Search past Discord/CLI interactions by keyword (FTS5, cross-session recall).
+
+    Use this to answer questions like "when did we discuss X?" or "what did the
+    user say last week about Y?" without re-reading full daily logs. Backed by
+    a SQLite FTS5 index over the vault's activity logs — rebuild with the CLI
+    command `namoo-ai interactions rebuild` if results look stale.
+
+    Args:
+        query: Free text. Tokens are combined as phrase-matches (AND).
+        since: Inclusive lower bound as YYYY-MM-DD. Empty = no bound.
+        until: Inclusive upper bound as YYYY-MM-DD. Empty = no bound.
+        project: Exact project-name filter.
+        category: Exact category filter (e.g. research_discussion, paper_work).
+        source: Exact source filter (e.g. discord, cli:chat).
+        limit: Max results (default 20).
+
+    Returns JSON with matching entries sorted by relevance.
+    """
+    try:
+        from ai_secretary.memory.interactions_db import search, stats
+        results = search(
+            query,
+            since=since or None,
+            until=until or None,
+            project=project or None,
+            category=category or None,
+            source=source or None,
+            limit=limit,
+        )
+        return json.dumps({
+            "query": query,
+            "count": len(results),
+            "results": results,
+            "index": stats(),
+        }, indent=2, default=str)
+    except Exception as e:
+        return json.dumps({"error": str(e), "traceback": traceback.format_exc()})
+
+
+@mcp.tool()
 def log_interaction(
     user_input: str,
     ai_response: str,
@@ -1051,6 +1148,76 @@ def wiki_generate(
     )
     _log_tool_activity("wiki_generate", {"force": str(force)})
     return json.dumps(result, indent=2)
+
+
+@mcp.tool()
+def wiki_timeline_append(
+    category: str,
+    slug: str,
+    entry: str,
+    date: str = "",
+) -> str:
+    """Append a dated changelog entry to a wiki page's ``## Timeline`` section.
+
+    Use this to record research-state evolution inside the synthesis page that
+    owns a concept — Karpathy's LLM Wiki pattern for temporal memory (no SQL,
+    no separate KG). Call after a substantive research conversation that
+    changed the state of a project, method, or concept.
+
+    Examples of good entries:
+        - "Pivoted reassembly approach to learned fracture priors after
+           discussing [[Paper_X]]"
+        - "First working results on ShapeNet; blocked on dataset curation"
+        - "Read E-M3RF — equivariant multimodal adds SO(3) handling to our pipeline"
+
+    Args:
+        category: Wiki category (concepts, methods, entities, syntheses).
+        slug: Page slug (filename without .md).
+        entry: One-line changelog text. Wikilinks ([[Page]]) are encouraged.
+        date: Override date (YYYY-MM-DD). Defaults to today.
+
+    Returns JSON with status and page path.
+    """
+    try:
+        from ai_secretary.vault.wiki import append_timeline_entry
+        cfg = _get_cfg()
+        path = append_timeline_entry(
+            Path(cfg.vault_path),
+            category=category,
+            slug=slug,
+            entry=entry,
+            date=date or None,
+        )
+        if path is None:
+            return json.dumps({
+                "status": "not_found",
+                "message": f"Wiki page '{slug}' in '{category}' doesn't exist. "
+                           f"Create it with wiki_write first.",
+            })
+        return json.dumps({
+            "status": "appended",
+            "path": str(path),
+            "entry": entry,
+        })
+    except Exception as e:
+        return json.dumps({"error": str(e), "traceback": traceback.format_exc()})
+
+
+@mcp.tool()
+def wiki_timeline_read(category: str, slug: str) -> str:
+    """Read the Timeline section of a wiki page as an ordered list of entries."""
+    try:
+        from ai_secretary.vault.wiki import read_timeline
+        cfg = _get_cfg()
+        entries = read_timeline(Path(cfg.vault_path), category=category, slug=slug)
+        return json.dumps({
+            "category": category,
+            "slug": slug,
+            "count": len(entries),
+            "entries": entries,
+        }, indent=2)
+    except Exception as e:
+        return json.dumps({"error": str(e)})
 
 
 @mcp.tool()
