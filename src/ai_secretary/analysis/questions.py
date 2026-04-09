@@ -236,7 +236,10 @@ def write_questions_file(
                 refs = ", ".join(f"[[{p}]]" for p in q.related_papers)
                 lines.append(f"  - Related: {refs}\n")
 
-    output_path.write_text("".join(lines), encoding="utf-8")
+    # Questions file often references papers by filename stem via [[...]].
+    # Validate so any renamed or missing papers become bold instead of broken.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(output_path, "".join(lines))
     return output_path
 
 

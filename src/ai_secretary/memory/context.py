@@ -258,5 +258,6 @@ def update_global_context(
         + "# Global Research Context\n\n"
         + summary
     )
-    output_path.write_text(content, encoding="utf-8")
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(output_path, content, vault_path=vault_path)
     return output_path

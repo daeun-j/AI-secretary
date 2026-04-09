@@ -197,7 +197,15 @@ def append_timeline_entry(
 
     # Touch updated timestamp
     meta["updated"] = _now_str()
-    path.write_text(_frontmatter(meta) + body, encoding="utf-8")
+    # Validate wikilinks in the body (LLM-generated timeline entries may
+    # invent links). Use first linked project for project-ref rewriting.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    projects = meta.get("projects") or []
+    project_ctx = projects[0] if projects else None
+    write_vault_md(
+        path, _frontmatter(meta) + body,
+        project_name=project_ctx, vault_path=vault_path,
+    )
     return path
 
 
@@ -263,7 +271,12 @@ def write_wiki_page(
         "summary": summary,
     }
     text = _frontmatter(meta) + content
-    path.write_text(text, encoding="utf-8")
+    # Validate wikilinks in the LLM-generated body before persisting.
+    # Use the first linked project (if any) as context so project-name
+    # references get rewritten to the canonical [[1. AI_Context|X]] form.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    project_ctx = (projects or [None])[0]
+    write_vault_md(path, text, project_name=project_ctx, vault_path=vault_path)
     return path
 
 
@@ -430,7 +443,13 @@ def persist_connections(
     else:
         body = "# Cross-Paper Connections\n\n" + "\n".join(new_entries)
 
-    conn_path.write_text(_frontmatter(meta) + body, encoding="utf-8")
+    # Validate wikilinks in the connection descriptions — the LLM-generated
+    # "source → target" lines often reference papers/concepts by name.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(
+        conn_path, _frontmatter(meta) + body,
+        project_name=project_name, vault_path=vault_path,
+    )
     return conn_path
 
 

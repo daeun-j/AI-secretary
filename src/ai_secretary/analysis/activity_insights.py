@@ -561,7 +561,8 @@ Start with a 1-line week summary, then address each focus area.
             f"tags: [weekly-digest, activity-summary]\n---\n\n"
             f"# Weekly Digest — {week_label}\n\n{result}\n"
         )
-        summary_path.write_text(summary_content, encoding="utf-8")
+        from ai_secretary.vault.wikilinks import write_vault_md
+        write_vault_md(summary_path, summary_content)
     except Exception:
         pass  # Saving summary is best-effort
 
@@ -635,7 +636,8 @@ def generate_behavioral_profile(
 
     profile_path = _get_profile_path(cfg)
     profile_path.parent.mkdir(parents=True, exist_ok=True)
-    profile_path.write_text(profile, encoding="utf-8")
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(profile_path, profile)
 
     return profile
 
@@ -839,7 +841,8 @@ Output the COMPLETE updated profile in the same format.
 
     profile_path = _get_profile_path(cfg)
     profile_path.parent.mkdir(parents=True, exist_ok=True)
-    profile_path.write_text(updated, encoding="utf-8")
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(profile_path, updated)
 
     return updated
 

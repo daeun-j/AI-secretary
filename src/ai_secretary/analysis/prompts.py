@@ -480,13 +480,28 @@ Style rules:
 
 - Write in NARRATIVE voice about WHAT was discussed and WHERE it left off.
   Examples: "Critiqued E-M3RF for overlap handling", "Pivoted to learned
-  fracture priors after reading [[Paper_X]]", "Open: how to handle symmetric
+  fracture priors after reading a new paper", "Open: how to handle symmetric
   fragments".
 - Do NOT write about the researcher's work patterns, habits, or behavior.
   That belongs in the behavioral profile, not here.
-- Use [[wikilinks]] for papers, projects, and concepts when referenced.
 - Bullet points under each section. Max 5 bullets per section.
 - If a section has no content, write "- _(none)_" rather than omitting it.
+
+Wikilink rules (very important — broken links pollute the vault):
+
+- Use [[wikilinks]] ONLY for things explicitly referenced in the new
+  conversation chunk by name. Never invent names for concepts you think
+  might have a page — if you are not certain a file exists, use **bold**
+  instead of a wikilink.
+- To refer to the project itself, use the form: [[1. AI_Context|{project_name}]]
+  (this is the vault's convention for project references.)
+- For papers, only link if the conversation includes a specific filename
+  or quoted title (e.g. "the E-M3RF paper" → do NOT link; "2024_E-M3RF.md"
+  → link as [[2024_E-M3RF]]).
+- For abstract concepts (methods, theories, models) that were just mentioned
+  in passing, prefer **bold text** over wikilinks. A post-processor will
+  validate all links and strip broken ones to bold anyway, so when in doubt
+  use bold.
 
 Output ONLY the four sections. No preamble, no frontmatter, no explanation.
 """

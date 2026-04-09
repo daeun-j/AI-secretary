@@ -160,6 +160,19 @@ def _word_count(text: str) -> int:
     return len(text.split())
 
 
+# ---------------------------------------------------------------------------
+# Wikilink validation & rewriting
+# ---------------------------------------------------------------------------
+
+
+# Wikilink validation is delegated to the universal resolver so every
+# LLM→vault write path shares the same rules and cached file index.
+from ai_secretary.vault.wikilinks import (  # noqa: E402
+    resolve_vault_root as _resolve_vault_root,
+    validate_wikilinks as _validate_wikilinks_universal,
+)
+
+
 def _enforce_word_cap(summary: str, cap: int = MAX_WORDS) -> str:
     """Hard safety cap. Gemma usually respects the prompt but defense in depth."""
     words = summary.split()
@@ -226,6 +239,23 @@ def update_rolling_summary(
         )
         return path if path.exists() else None, prev_body, _word_count(prev_body)
 
+    # Validate every wikilink against the vault. Strips broken ones to bold,
+    # rewrites project-name references to the conventional form. Delegates
+    # to vault.wikilinks so every LLM→vault path shares the same rules.
+    vault_root_for_links = _resolve_vault_root(project_path)
+    new_summary_body, _link_report = _validate_wikilinks_universal(
+        new_summary_body,
+        vault_path=vault_root_for_links,
+        project_name=project_name,
+    )
+    if _link_report.get("rewritten_project") or _link_report.get("stripped"):
+        logger.info(
+            "rolling summary wikilinks: %d kept, %d rewritten (project), %d stripped (broken)",
+            _link_report.get("kept", 0),
+            _link_report.get("rewritten_project", 0),
+            _link_report.get("stripped", 0),
+        )
+
     new_summary_body = _enforce_word_cap(new_summary_body)
     new_saves = prev_saves + 1
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -259,7 +289,15 @@ def update_rolling_summary(
     if revisions_block:
         pieces.append("\n" + revisions_block)
 
-    path.write_text("".join(pieces), encoding="utf-8")
+    # Final write goes through write_vault_md so any lingering links in
+    # the archived revision history block also pass validation. The body
+    # validation above already cleaned the active summary — this is
+    # idempotent on already-clean text.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(
+        path, "".join(pieces),
+        project_name=project_name, vault_path=vault_root_for_links,
+    )
     return path, new_summary_body.strip(), _word_count(new_summary_body)
 
 

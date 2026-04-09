@@ -1903,7 +1903,10 @@ def generate_daily_report(
     report_dir = vault_path / "1. Report" / "1.Daily"
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / f"{today_str}.md"
-    report_path.write_text(report_content, encoding="utf-8")
+    # AI insights sections in reports often embed [[links]] to projects
+    # and papers — validate before writing.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(report_path, report_content)
 
     # Summary data
     phase_counts: dict[str, int] = {}
@@ -2117,7 +2120,8 @@ def generate_weekly_report(
     report_dir = vault_path / "1. Report" / "2.Weekly"
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / f"{now.strftime('%Y')}-W{week_num:02d}.md"
-    report_path.write_text(report_content, encoding="utf-8")
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(report_path, report_content)
 
     # Update behavioral profile (incremental, 7-day window)
     if not no_ai:
@@ -2546,7 +2550,8 @@ def generate_monthly_report(
     report_dir = vault_path / "1. Report" / "3.Monthly"
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / f"{month_str}.md"
-    report_path.write_text(report_content, encoding="utf-8")
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(report_path, report_content)
 
     # Deep rebuild of behavioral profile (30-day window, Claude CLI)
     if not no_ai:
@@ -3125,6 +3130,8 @@ def backfill_ai_insights(
             content = content.rstrip() + "\n\n" + ai_section
 
     # ── Write back ──
-    report_path.write_text(content, encoding="utf-8")
+    # The AI-insights section we just injected may contain LLM wikilinks.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(report_path, content)
 
     return (True, "AI insights backfilled successfully", report_path)

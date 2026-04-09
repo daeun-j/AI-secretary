@@ -119,7 +119,10 @@ def write_paper_reference(
         lines.append(f"## Abstract\n{paper.abstract}\n")
 
     lines.append("\n")
-    output_path.write_text("".join(lines), encoding="utf-8")
+    # Validate wikilinks — paper summaries routinely mention other work
+    # and Gemma/Gemini love to invent [[links]] to non-existent pages.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(output_path, "".join(lines), project_name=project_name)
     return output_path
 
 
@@ -200,7 +203,10 @@ def write_arxiv_digest(
                     lines.append(f"    - {bp}\n")
         lines.append("\n")
 
-    output_path.write_text("".join(lines), encoding="utf-8")
+    # Validate wikilinks — digest bodies embed many [[paper]] references,
+    # some of which may miss the filename_stem → bold fallback.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(output_path, "".join(lines), project_name=project_name)
     return output_path
 
 
@@ -289,7 +295,11 @@ def write_idea_analysis(
                 lines.append(f"{i}. {exp}\n")
             lines.append("\n")
 
-    output_path.write_text("".join(lines), encoding="utf-8")
+    # Idea analyses are LLM-heavy — always validate wikilinks.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(
+        output_path, "".join(lines), project_name=analysis.project_name,
+    )
     return output_path
 
 
@@ -311,7 +321,10 @@ def write_context_file(
         "tags": ["ai-generated", "context"],
     }
     content = _frontmatter(meta) + f"# AI Context - {project_name}\n\n{summary}\n"
-    output_path.write_text(content, encoding="utf-8")
+    # AI_Context.md is heavily LLM-generated and loaded into chat context —
+    # broken links here compound across every future chat session.
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(output_path, content, project_name=project_name)
     return output_path
 
 
@@ -352,7 +365,8 @@ def write_reference_md(
     }
 
     content = _frontmatter(meta) + organized_content + "\n"
-    output_path.write_text(content, encoding="utf-8")
+    from ai_secretary.vault.wikilinks import write_vault_md
+    write_vault_md(output_path, content, project_name=project_name)
     return output_path
 
 
