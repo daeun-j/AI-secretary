@@ -1555,7 +1555,7 @@ def _generate_weekly_ai_sections(
         focus_data: dict = {"available": False, "total_minutes": 0, "daily": [], "by_tag": {}, "by_project": {}, "by_task": {}}
         try:
             from ai_secretary.ticktick import get_focus_data
-            focus_data = get_focus_data(start_date=focus_start, end_date=focus_end) if focus_start else get_focus_data(days=7)
+            focus_data = get_focus_data(start_date=focus_start, end_date=focus_end, force_refresh=True) if focus_start else get_focus_data(days=7, force_refresh=True)
         except Exception as exc:
             import sys
             print(f"Warning: Could not fetch focus data: {exc}", file=sys.stderr)
@@ -2056,7 +2056,7 @@ def generate_weekly_report(
     focus_data_for_display: dict = {"available": False, "total_minutes": 0, "daily": [], "by_tag": {}, "by_project": {}, "by_task": {}}
     try:
         from ai_secretary.ticktick import get_focus_data as _get_focus
-        focus_data_for_display = _get_focus(start_date=week_start_yyyymmdd, end_date=week_end_yyyymmdd)
+        focus_data_for_display = _get_focus(start_date=week_start_yyyymmdd, end_date=week_end_yyyymmdd, force_refresh=True)
     except Exception as exc:
         import sys
         print(f"Warning: Could not fetch weekly focus data: {exc}", file=sys.stderr)
@@ -2447,7 +2447,7 @@ def generate_monthly_report(
     focus_data: dict = {"available": False, "total_minutes": 0, "daily": [], "by_tag": {}, "by_project": {}, "by_task": {}}
     try:
         from ai_secretary.ticktick import get_focus_data
-        focus_data = get_focus_data(start_date=month_start_yyyymmdd, end_date=month_end_yyyymmdd)
+        focus_data = get_focus_data(start_date=month_start_yyyymmdd, end_date=month_end_yyyymmdd, force_refresh=True)
     except Exception as exc:
         import traceback
         traceback.print_exc()

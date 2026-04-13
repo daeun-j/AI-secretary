@@ -771,6 +771,7 @@ def get_focus_data(
     days: int = 7,
     start_date: str | None = None,
     end_date: str | None = None,
+    force_refresh: bool = False,
 ) -> dict:
     """Get focus/pomo data from TickTick V2 API.
 
@@ -778,6 +779,9 @@ def get_focus_data(
         days: Fallback lookback window if start_date/end_date not provided.
         start_date: Start date as YYYYMMDD string (inclusive).
         end_date: End date as YYYYMMDD string (inclusive).
+        force_refresh: When True, bypass the cache and hit the API. Use for
+            end-of-period report generation where the cache may have been
+            populated before the period actually ended.
 
     Requires 'username' and 'password' fields in ticktick.json config.
     Uses direct HTTP calls to V2 API (no external dependencies).
@@ -797,10 +801,11 @@ def get_focus_data(
         "daily": [], "by_tag": {}, "by_project": {}, "by_task": {},
     }
 
-    # Try cache first
-    cached = _load_focus_cache(days, start_date=start_date, end_date=end_date)
-    if cached and cached.get("available"):
-        return cached
+    # Try cache first (unless caller explicitly wants a fresh fetch)
+    if not force_refresh:
+        cached = _load_focus_cache(days, start_date=start_date, end_date=end_date)
+        if cached and cached.get("available"):
+            return cached
 
     config = _load_config()
     username = config.get("username", "")
