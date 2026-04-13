@@ -49,7 +49,7 @@ For project analysis, use the CLI: `namoo-ai analyze -p <PROJECT> [--deep] [--mo
 |------|------|-------------|
 | `search_vault(query, mode?, n?)` | query + hybrid/semantic/keyword + max_results | qmd semantic search |
 | `search_interactions(query, since?, until?, project?, category?, source?, limit?)` | query + filters | FTS5 search over Discord/CLI interaction logs. Cross-session recall. Backed by `.env/interactions.db` — rebuild with `namoo-ai interactions rebuild`. |
-| `session_recent(limit?)` | int (default 3) | Read most recent session snapshots from `<vault>/99. Logs/sessions/`. Written by PreCompact/SessionEnd hooks; used by daemon on wake-up for continuity. |
+| `log_recent(days?)` | int (default 2) | Read the last N days of raw activity logs from `<vault>/99. Logs/raw/YYYY-MM-DD.md`. Used by daemon on wake-up to reconstruct recent context after restart or compaction. |
 
 ## Paper Management
 

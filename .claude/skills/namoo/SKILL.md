@@ -40,7 +40,7 @@ DO NOT call MCP tools for simple questions. Instead, read the relevant file:
 | "What do I know about topic Y?" | Call `wiki_search("Y")`, then `wiki_read` the top result |
 | "How does X connect to Y?" | Call `wiki_search` for both, read the Connection sections |
 | "When did we discuss Z?" | Call `search_interactions("Z")` — FTS5 over past Discord/CLI logs |
-| "What were we working on before restart?" | Call `session_recent(limit=2)` — reads PreCompact snapshots |
+| "What were we working on before restart?" | Call `log_recent(days=2)` — reads the last two daily raw logs |
 
 For listing projects, read the directory: `ls Project/`
 

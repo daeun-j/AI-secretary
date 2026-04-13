@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -832,49 +832,43 @@ def behavioral_profile(action: str = "show") -> str:
 
 
 @mcp.tool()
-def session_recent(limit: int = 3) -> str:
-    """Read the most recent session snapshots from the vault.
+def log_recent(days: int = 2) -> str:
+    """Read the most recent daily activity logs from the vault.
 
-    Session snapshots are written by the PreCompact/SessionEnd Claude Code hooks
-    at ``<vault>/99. Logs/sessions/`` — they preserve raw turns from the last
-    daemon session so continuity isn't lost on restart or context compaction.
-
-    Call this once at daemon wake-up to reconstruct "where we left off".
+    Reads ``<vault>/99. Logs/raw/YYYY-MM-DD.md`` — the summarized per-turn
+    activity log written by ``log_interaction``. This is the continuity store
+    the daemon reads at wake-up to reconstruct "where we left off" after
+    context compaction or restart.
 
     Args:
-        limit: Number of most recent snapshots to return (default 3).
+        days: How many days back to include, newest first (default 2).
 
-    Returns JSON array with ``file``, ``date``, ``event``, ``body`` for each.
+    Returns JSON with ``count`` and ``logs`` (list of ``file``, ``date``, ``body``).
     """
     try:
         from ai_secretary.config import get_vault_logs_dir
         cfg = _get_cfg()
-        sessions_dir = get_vault_logs_dir(cfg) / "sessions"
-        if not sessions_dir.exists():
-            return json.dumps({"count": 0, "snapshots": []})
+        raw_dir = get_vault_logs_dir(cfg) / "raw"
+        if not raw_dir.exists():
+            return json.dumps({"count": 0, "logs": []})
 
-        files = sorted(
-            sessions_dir.glob("*.md"),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )[:limit]
-
-        snapshots = []
-        for f in files:
+        today = datetime.now().date()
+        logs = []
+        for offset in range(days):
+            day = today - timedelta(days=offset)
+            f = raw_dir / f"{day.isoformat()}.md"
+            if not f.exists():
+                continue
             try:
                 text = f.read_text(encoding="utf-8")
             except OSError:
                 continue
-            snapshots.append({
+            logs.append({
                 "file": str(f),
-                "name": f.name,
-                "mtime": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds"),
-                "body": text[:8000],  # cap to keep daemon wake-up cheap
+                "date": day.isoformat(),
+                "body": text,
             })
-        return json.dumps({
-            "count": len(snapshots),
-            "snapshots": snapshots,
-        }, indent=2)
+        return json.dumps({"count": len(logs), "logs": logs}, indent=2)
     except Exception as e:
         return json.dumps({"error": str(e)})
 

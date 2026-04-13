@@ -74,9 +74,9 @@ sleep 30
 tmux send-keys -t "$SESSION" -l "Read .claude/skills/namoo/scheduling.md and register all 6 scheduled tasks using CronCreate with durable=true. Use the exact cron expressions and prompts from that file."
 tmux send-keys -t "$SESSION" Enter
 
-# Load the most recent session snapshot for continuity across restarts.
-# Snapshots are written by PreCompact/SessionEnd hooks (scripts/session_snapshot.py)
-# into <vault>/99. Logs/sessions/ — see .claude/settings.local.json hooks block.
+# Load recent daily activity logs for continuity across restarts.
+# Raw logs at <vault>/99. Logs/raw/YYYY-MM-DD.md are written after every
+# meaningful turn via log_interaction and serve as the continuity store.
 sleep 5
-tmux send-keys -t "$SESSION" -l "Call the session_recent MCP tool with limit=2 and silently absorb the last session's context. Do not summarize it back to the user unless they ask. Use it only to understand what we were working on before the restart."
+tmux send-keys -t "$SESSION" -l "Call the log_recent MCP tool with days=2 and silently absorb the last two days of activity. Do not summarize it back to the user unless they ask. Use it only to understand what we were working on before the restart."
 tmux send-keys -t "$SESSION" Enter
