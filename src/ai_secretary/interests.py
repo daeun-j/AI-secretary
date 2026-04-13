@@ -696,7 +696,6 @@ def generate_reading_list(
 
     # Gather existing papers for POST-GENERATION dedup (not sent to Claude — saves tokens)
     vault_papers = scan_all_vault_papers(vault_path, project_names)
-    vault_normalized = {vp.normalized for vp in vault_papers}
     vault_arxiv_ids: set[str] = set()
     for vp in vault_papers:
         if vp.link:
@@ -917,73 +916,39 @@ At the end, include:
 
     reading_list_body = _normalize_reading_list_output(reading_list_body)
 
-    # Post-generation dedup: filter out papers already in vault
-    if vault_papers:
-        # Parse into paper blocks: each block = checkbox line + following indented lines
+    # Post-generation dedup: drop papers whose ArXiv ID already exists in the vault.
+    if vault_arxiv_ids:
         all_lines = reading_list_body.splitlines()
-        blocks: list[tuple[int, int, str, str]] = []  # (start, end, title, arxiv_id)
+        remove_ranges: list[tuple[int, int]] = []
         i = 0
         while i < len(all_lines):
             line = all_lines[i]
             if "- [ ]" in line and "**" in line:
                 block_start = i
-                title_match = re.search(r"\*\*(.+?)\*\*", line)
-                block_title = title_match.group(1) if title_match else ""
                 block_arxiv = ""
-                # Collect following indented/associated lines (ArXiv, Why, etc.)
                 j = i + 1
                 while j < len(all_lines):
                     next_line = all_lines[j].strip()
-                    if not next_line or next_line.startswith("- [ ]") or next_line.startswith("- [x]") or next_line.startswith("#") or next_line.startswith("**"):
+                    if (not next_line or next_line.startswith("- [ ]")
+                            or next_line.startswith("- [x]")
+                            or next_line.startswith("#")
+                            or next_line.startswith("**")):
                         break
-                    # Extract ArXiv ID from the block's URL line
                     aid = re.search(r"arxiv\.org/abs/(\d+\.\d+)", next_line)
                     if aid:
                         block_arxiv = aid.group(1)
                     j += 1
-                blocks.append((block_start, j, block_title, block_arxiv))
+                if block_arxiv and block_arxiv in vault_arxiv_ids:
+                    remove_ranges.append((block_start, j))
                 i = j
             else:
                 i += 1
 
-        # Determine which blocks to remove
-        remove_ranges: set[tuple[int, int]] = set()
-        removed = 0
-        stopwords = {"the", "a", "an", "of", "for", "in", "on", "and", "with", "to", "from", "by"}
-        for block_start, block_end, block_title, block_arxiv in blocks:
-            # Check 1: ArXiv ID match
-            if block_arxiv and block_arxiv in vault_arxiv_ids:
-                remove_ranges.add((block_start, block_end))
-                removed += 1
-                continue
-            # Check 2: Title match (handles both short and long titles)
-            if block_title:
-                paper_norm = _normalize_paper_title(block_title)
-                paper_words = set(paper_norm.split()) - stopwords
-                for vt in vault_normalized:
-                    vault_words = set(vt.split()) - stopwords
-                    if not paper_words or not vault_words:
-                        continue
-                    overlap = paper_words & vault_words
-                    # Short titles (1-2 words): any word match counts
-                    if len(paper_words) <= 2:
-                        if overlap and any(len(w) >= 4 for w in overlap):
-                            remove_ranges.add((block_start, block_end))
-                            removed += 1
-                            break
-                    # Long titles (3+ words): require 3+ word overlap
-                    elif len(overlap) >= 3:
-                        remove_ranges.add((block_start, block_end))
-                        removed += 1
-                        break
-
-        # Rebuild without removed blocks
-        if removed > 0:
-            filtered_lines = []
-            for idx, line in enumerate(all_lines):
-                if any(start <= idx < end for start, end in remove_ranges):
-                    continue
-                filtered_lines.append(line)
+        if remove_ranges:
+            filtered_lines = [
+                line for idx, line in enumerate(all_lines)
+                if not any(start <= idx < end for start, end in remove_ranges)
+            ]
             reading_list_body = "\n".join(filtered_lines)
 
     # Enforce hard limit of max_papers by trimming excess (last papers first)
