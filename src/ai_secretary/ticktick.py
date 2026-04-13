@@ -487,16 +487,25 @@ def get_completed_tasks(
     if not data or not isinstance(data, list):
         return []
 
+    # The Open API /task/completed endpoint ignores from/to and returns
+    # the full completed-task history, so filter client-side by completedTime.
+    # completedTime is ISO-8601 UTC; from_str/to_str are lexicographically
+    # comparable prefixes of the same format.
+    filtered = [
+        t for t in data
+        if from_str <= (t.get("completedTime") or "") <= to_str
+    ]
+
     projects = get_all_projects()
     project_names = {p["id"]: p.get("name", "") for p in projects}
 
-    for task in data:
+    for task in filtered:
         task["project_name"] = project_names.get(
             task.get("projectId", ""), "",
         )
 
-    data.sort(key=lambda t: t.get("completedTime", ""), reverse=True)
-    return data
+    filtered.sort(key=lambda t: t.get("completedTime", ""), reverse=True)
+    return filtered
 
 
 def search_tasks_local(query: str) -> list[dict]:
