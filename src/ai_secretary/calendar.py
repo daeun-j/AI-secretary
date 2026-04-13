@@ -119,12 +119,16 @@ def _fetch_events(time_min: str, time_max: str) -> list[dict]:
             start_dt_str = start_raw.get("dateTime", "")
             end_dt_str = end_raw.get("dateTime", "")
             try:
-                start_dt = datetime.fromisoformat(start_dt_str)
-                end_dt = datetime.fromisoformat(end_dt_str)
+                # Normalize to system local time before formatting — events
+                # from non-primary calendars may arrive in UTC (trailing 'Z')
+                # while others use a fixed offset; strftime would otherwise
+                # report wall-clock time in the source tz, not local.
+                start_dt = datetime.fromisoformat(start_dt_str).astimezone()
+                end_dt = datetime.fromisoformat(end_dt_str).astimezone()
                 start_time = start_dt.strftime("%H:%M")
                 end_time = end_dt.strftime("%H:%M")
-                start_str = start_dt_str
-                end_str = end_dt_str
+                start_str = start_dt.isoformat()
+                end_str = end_dt.isoformat()
             except ValueError:
                 start_time = ""
                 end_time = ""
