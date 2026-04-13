@@ -1347,6 +1347,34 @@ def wiki_maintain() -> str:
     return json.dumps(report, indent=2, default=str)
 
 
+@mcp.tool()
+def wiki_refresh_candidates(days: int = 2) -> str:
+    """List Annotation files modified recently that may need wiki updates.
+
+    Use this as the input to a nightly wiki refresh pass: scan Annotations/
+    for papers/notes modified in the last ``days`` days, then for each
+    candidate decide whether it introduces a new concept/method/entity
+    (create a wiki page) or extends an existing one (update via wiki_write).
+
+    Args:
+        days: Look-back window in days (default 2).
+
+    Returns JSON with ``count`` and ``candidates`` (newest first). Each entry
+    has ``path``, ``rel_path``, ``title``, ``topic``, ``mtime``.
+    """
+    from ai_secretary.vault.wiki import find_fresh_annotations
+
+    cfg = _get_cfg()
+    vault_path = Path(cfg.vault_path)
+    candidates = find_fresh_annotations(vault_path, days=days)
+    _log_tool_activity("wiki_refresh_candidates", {"days": days, "count": len(candidates)})
+    return json.dumps({
+        "count": len(candidates),
+        "days": days,
+        "candidates": candidates,
+    }, indent=2)
+
+
 # ---------------------------------------------------------------------------
 # Health Check
 # ---------------------------------------------------------------------------

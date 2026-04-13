@@ -23,9 +23,9 @@ Namoo daily report task.
 4. Proactive alerts: check for deadlines within 7 days (read Project/*/2. Project Tracker.md), overdue TickTick tasks (call ticktick_status), missing yesterday's reflection. Include in the Discord message if any.
 ```
 
-## 2. Weekly Report + Maintenance (9:30 PM, Sundays)
+## 2. Weekly Report + Maintenance (11:00 PM, Sundays)
 
-**Cron**: `30 21 * * 0`
+**Cron**: `0 23 * * 0`
 
 **CronCreate prompt**:
 
@@ -40,9 +40,9 @@ Namoo weekly report + maintenance task.
 7. Proactive alerts: deadlines within 7 days, overdue TickTick tasks.
 ```
 
-## 3. Monthly Report (9:30 PM, last day of month)
+## 3. Monthly Report (11:00 PM, last day of month)
 
-**Cron**: `30 21 28-31 * *`
+**Cron**: `0 23 28-31 * *`
 
 **CronCreate prompt**:
 
@@ -73,10 +73,30 @@ Keep brief. Skip if nothing urgent.
 **CronCreate prompt**:
 
 ```
-Namoo cron refresh. List current crons (CronList). Re-register all 5 scheduled tasks from .claude/skills/namoo/scheduling.md using CronCreate with durable=true. Use the exact cron expressions and prompts from that file.
+Namoo cron refresh. List current crons (CronList). Re-register all 7 scheduled tasks from .claude/skills/namoo/scheduling.md using CronCreate with durable=true. Use the exact cron expressions and prompts from that file.
 ```
 
-## 6. Health Check (every 6 hours)
+## 6. Wiki Refresh (11:30 PM, every day)
+
+**Cron**: `30 23 * * *`
+
+**CronCreate prompt**:
+
+```
+Namoo nightly wiki refresh.
+1. Call wiki_refresh_candidates MCP tool with days=2. Parse the candidates list.
+2. If candidates is empty: done. Log "No fresh annotations; wiki up to date." to the daily raw log via log_interaction and exit.
+3. For each candidate (cap at 5 newest; skip the rest this pass):
+   a. Read the annotation file to understand its concepts/methods/entities.
+   b. For each distinct concept/method/entity it introduces or extends:
+      - wiki_search to see if a page already exists.
+      - If yes: wiki_read the page, decide if the new material changes or extends it, and wiki_write the updated content (append to Connections / Timeline / body as appropriate).
+      - If no and the concept is wiki-worthy (not just a paper-specific detail): wiki_write a new page with a short stub that cites this paper in linked_papers.
+   c. Call persist_connections with the paper to refresh linked_papers frontmatter.
+4. Send a brief Discord summary: N annotations reviewed, M wiki pages updated, K new pages created. Skip Discord if nothing changed.
+```
+
+## 7. Health Check (every 6 hours)
 
 **Cron**: `17 */6 * * *`
 
@@ -96,7 +116,7 @@ Namoo health check — diagnose, fix, then report.
    - "Ollama" fail → cannot self-heal, just alert
 3. Call wiki_maintain MCP tool (free lint, no LLM). If actions_count > 0, fix medium/high priority issues using wiki_read + wiki_write. Skip low priority.
 4. After fix attempts, run health_check again to verify.
-5. List active crons (CronList) and verify all 6 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
+5. List active crons (CronList) and verify all 7 scheduled tasks are registered. If any missing, re-register from .claude/skills/namoo/scheduling.md.
 6. Send Discord message:
    - If all healthy (before or after fixes): brief "All systems healthy" (one line, no noise)
    - If fixes were applied: report what was broken and what was fixed (include wiki fixes)

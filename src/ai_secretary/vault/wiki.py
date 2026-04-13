@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -732,6 +732,45 @@ def run_full_lint(vault_path: Path) -> dict:
     append_lint_log(vault_path, report["summary"])
     rebuild_index(vault_path)
     return report
+
+
+def find_fresh_annotations(
+    vault_path: Path, days: int = 2,
+) -> list[dict]:
+    """List Annotation files modified in the last N days that may need wiki updates.
+
+    Returns newest first. Each entry: path, title, rel_path, mtime (ISO),
+    topic (folder after Annotations/ — e.g. "Pose Estimation/Dataset").
+
+    The caller (Namoo) decides whether each warrants a wiki page edit —
+    the signal here is just "new material since the last wiki refresh."
+    """
+    annotations_root = vault_path / "Annotations"
+    if not annotations_root.exists():
+        return []
+
+    cutoff = datetime.now() - timedelta(days=days)
+    results: list[dict] = []
+    for md_file in annotations_root.rglob("*.md"):
+        if md_file.name.startswith("_"):
+            continue
+        try:
+            mtime = datetime.fromtimestamp(md_file.stat().st_mtime)
+        except OSError:
+            continue
+        if mtime < cutoff:
+            continue
+        rel = md_file.relative_to(annotations_root)
+        topic = str(rel.parent) if rel.parent != Path(".") else ""
+        results.append({
+            "path": str(md_file),
+            "rel_path": str(rel),
+            "title": md_file.stem,
+            "topic": topic,
+            "mtime": mtime.strftime("%Y-%m-%d %H:%M"),
+        })
+    results.sort(key=lambda e: e["mtime"], reverse=True)
+    return results
 
 
 # ---------------------------------------------------------------------------

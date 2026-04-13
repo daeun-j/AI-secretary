@@ -71,7 +71,7 @@ tmux send-keys -t "$SESSION" Enter
 sleep 30
 
 # Register all scheduled tasks on startup
-tmux send-keys -t "$SESSION" -l "Read .claude/skills/namoo/scheduling.md and register all 6 scheduled tasks using CronCreate with durable=true. Use the exact cron expressions and prompts from that file."
+tmux send-keys -t "$SESSION" -l "Read .claude/skills/namoo/scheduling.md and register all 7 scheduled tasks using CronCreate with durable=true. Use the exact cron expressions and prompts from that file."
 tmux send-keys -t "$SESSION" Enter
 
 # Load recent daily activity logs for continuity across restarts.

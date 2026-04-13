@@ -73,6 +73,7 @@ No MCP tools needed.
 | `wiki_connections(project_name?)` | optional project filter | Read persisted cross-paper connections |
 | `wiki_lint()` | | Health check: orphans, stale pages, missing pages, broken links |
 | `wiki_maintain()` | | Lint + actionable fix instructions (used by health check cron) |
+| `wiki_refresh_candidates(days?)` | int (default 2) | List Annotation files modified in the last N days that may need wiki updates. Used by the nightly wiki-refresh cron as the work queue. |
 | `wiki_timeline_append(category, slug, entry, date?)` | category + slug + one-line entry + optional YYYY-MM-DD | Append a dated changelog entry to a wiki page's `## Timeline` section. LLM-maintained temporal memory (Karpathy LLM Wiki pattern, no SQL). Entries auto-sorted newest-first, capped at 40. |
 | `wiki_timeline_read(category, slug)` | category + slug | Read the Timeline section entries of a wiki page. |
 
