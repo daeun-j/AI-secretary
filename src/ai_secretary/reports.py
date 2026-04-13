@@ -2123,6 +2123,13 @@ def generate_weekly_report(
     from ai_secretary.vault.wikilinks import write_vault_md
     write_vault_md(report_path, report_content)
 
+    # Refresh Project Maturity table in research_status.md (deterministic, no LLM)
+    try:
+        from ai_secretary.profile_refresh import refresh_project_maturity
+        refresh_project_maturity(cfg)
+    except Exception:
+        pass
+
     # Update behavioral profile (incremental, 7-day window)
     if not no_ai:
         try:
