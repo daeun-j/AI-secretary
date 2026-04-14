@@ -121,7 +121,7 @@ def project_list() -> str:
 
     cfg = _get_cfg()
     reader = _get_reader()
-    data = gather_project_data(reader, cfg)
+    data = gather_project_data(reader, cfg, include_archived=True)
     # Slim down for readability
     result = []
     for d in data:
@@ -134,6 +134,9 @@ def project_list() -> str:
             "has_context": d["has_context"],
             "context_stale": d["context_stale"],
         }
+        if d.get("archived"):
+            entry["archived"] = True
+            entry["tag"] = "archived"
         if d["deadline_days"] is not None:
             entry["deadline_days"] = d["deadline_days"]
             entry["target"] = d["target"]
@@ -419,30 +422,66 @@ def memory_update(project_name: str | None = None) -> str:
 def config_sync() -> str:
     """Auto-discover vault projects and sync them to config.
 
-    Scans the vault for project folders and updates the config file
-    with any new projects found.
+    Adds newly-created projects, soft-archives projects that moved into
+    ``99. Archive/`` (by flipping ``archived=True``), and unarchives
+    projects that moved back to the top-level ``Project/`` folder.
+    Archived projects stay in config with the ``archived`` flag set so
+    their historical keywords are preserved.
     """
-    from ai_secretary.config import load_config, save_config
+    from ai_secretary.config import ProjectConfig, load_config, save_config
     from ai_secretary.vault.reader import VaultReader
 
     cfg = load_config()
     reader = VaultReader(cfg.vault_path)
-    discovered = reader.discover_projects()
+
     _exclude = {"idea", "99. archive"}
-    discovered = [n for n in discovered if n.lower() not in _exclude]
+    active = [n for n in reader.discover_projects() if n.lower() not in _exclude]
+    archived = [n for n in reader.discover_archived_projects() if n.lower() not in _exclude]
+    active_set = set(active)
+    archived_set = set(archived)
 
-    new_projects = [p for p in discovered if p not in cfg.projects]
-    if new_projects:
-        from ai_secretary.config import ProjectConfig
+    new_projects: list[str] = []
+    newly_archived: list[str] = []
+    unarchived: list[str] = []
+    dirty = False
 
-        for p in new_projects:
-            cfg.projects[p] = ProjectConfig()
+    for name in active:
+        if name not in cfg.projects:
+            cfg.projects[name] = ProjectConfig()
+            new_projects.append(name)
+            dirty = True
+        elif cfg.projects[name].archived:
+            cfg.projects[name].archived = False
+            unarchived.append(name)
+            dirty = True
+
+    for name in archived:
+        if name not in cfg.projects:
+            cfg.projects[name] = ProjectConfig(archived=True)
+            newly_archived.append(name)
+            dirty = True
+        elif not cfg.projects[name].archived:
+            cfg.projects[name].archived = True
+            newly_archived.append(name)
+            dirty = True
+
+    for name, pc in cfg.projects.items():
+        if name not in active_set and name not in archived_set and not pc.archived:
+            pc.archived = True
+            newly_archived.append(name)
+            dirty = True
+
+    if dirty:
         save_config(cfg)
 
     return json.dumps({
-        "total_projects": len(discovered),
+        "active_count": len(active),
+        "archived_count": len(archived),
         "new_projects": new_projects,
-        "all_projects": discovered,
+        "newly_archived": newly_archived,
+        "unarchived": unarchived,
+        "active_projects": active,
+        "archived_projects": archived,
     }, indent=2)
 
 

@@ -107,6 +107,32 @@ class VaultReader:
             if d.is_dir() and not d.name.startswith(".")
         ]
 
+    def discover_archived_projects(self) -> list[str]:
+        """Find archived project folders under Project/99. Archive/.
+
+        Walks depth 1 and 2 under the archive root to cover both flat entries
+        (e.g. ``Motion Generation``) and grouped entries (e.g. ``0. Done/EEG``).
+        Returns bare project names (leaf folder names).
+        """
+        archive_root = self.vault_path / "Project" / "99. Archive"
+        if not archive_root.exists():
+            return []
+        names: set[str] = set()
+        for entry in archive_root.iterdir():
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            has_subprojects = any(
+                child.is_dir() and not child.name.startswith(".")
+                for child in entry.iterdir()
+            ) and not (entry / "_project.yaml").exists()
+            if has_subprojects:
+                for child in entry.iterdir():
+                    if child.is_dir() and not child.name.startswith("."):
+                        names.add(child.name)
+            else:
+                names.add(entry.name)
+        return sorted(names)
+
     def read_project(self, project_name: str) -> Project:
         """Read a full project with all its context."""
         project_path = self.vault_path / "Project" / project_name

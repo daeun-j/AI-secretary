@@ -109,13 +109,17 @@ def _count_paper_statuses(ref_dir: Path) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def gather_project_data(reader, cfg) -> list[dict]:
+def gather_project_data(reader, cfg, include_archived: bool = False) -> list[dict]:
     """Gather status data for all active projects.
 
     Iterates over discovered projects (excluding ``idea`` and
     ``99. archive``), reads each one via *reader*, and collects
     phase, deadline, paper counts, activity recency, context
     staleness, and open question counts.
+
+    When ``include_archived`` is True, also walks ``99. Archive/`` and
+    emits entries with ``archived=True``. Archived entries are read
+    from their archive path so their tracker/context is still accessible.
 
     Returns:
         Sorted list of project data dicts, ordered by deadline
@@ -124,6 +128,12 @@ def gather_project_data(reader, cfg) -> list[dict]:
     project_names = reader.discover_projects()
     _exclude = {"idea", "99. archive"}
     project_names = [n for n in project_names if n.lower() not in _exclude]
+    archived_names: list[str] = []
+    if include_archived:
+        archived_names = [
+            n for n in reader.discover_archived_projects()
+            if n.lower() not in _exclude
+        ]
 
     if not project_names:
         return []
@@ -226,6 +236,7 @@ def gather_project_data(reader, cfg) -> list[dict]:
         projects_data.append({
             "name": pname,
             "error": False,
+            "archived": False,
             "phase": phase,
             "deadline_days": deadline_days,
             "target": target,
@@ -246,6 +257,27 @@ def gather_project_data(reader, cfg) -> list[dict]:
         return (not has_deadline, days, phase_rank)
 
     projects_data.sort(key=_sort_key)
+
+    for aname in archived_names:
+        projects_data.append({
+            "name": aname,
+            "error": False,
+            "archived": True,
+            "phase": "Archived",
+            "deadline_days": None,
+            "target": "",
+            "dl_type": "",
+            "paper_counts": {
+                "AI-Summarized": 0, "to read": 0, "Reading": 0,
+                "Complete": 0, "Skipped": 0, "Referenced": 0,
+            },
+            "last_reading_list_days": last_reading_list_days,
+            "last_analysis_days": None,
+            "has_context": False,
+            "context_stale": False,
+            "open_questions": 0,
+        })
+
     return projects_data
 
 
@@ -2152,6 +2184,8 @@ def generate_weekly_report(
                                       if n.lower() not in {"idea", "99. archive"}]
                     _project_keywords = {}
                     for pname, pcfg in cfg.projects.items():
+                        if pcfg.archived:
+                            continue
                         _project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
                     update_interest_profile(
                         vault_path, _project_names, _project_keywords, _backend, vault_path,
@@ -2582,6 +2616,8 @@ def generate_monthly_report(
                                       if n.lower() not in {"idea", "99. archive"}]
                     _project_keywords = {}
                     for pname, pcfg in cfg.projects.items():
+                        if pcfg.archived:
+                            continue
                         _project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
                     update_interest_profile(
                         vault_path, _project_names, _project_keywords, _backend, vault_path,

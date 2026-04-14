@@ -46,6 +46,7 @@ class ProjectConfig(BaseModel):
     main_keywords: list[str] = Field(default_factory=list)   # Core terms - each generates a query
     extra_keywords: list[str] = Field(default_factory=list)   # Broadening terms - combined with OR
     categories: list[str] | None = None
+    archived: bool = False
 
 
 class OutputConfig(BaseModel):

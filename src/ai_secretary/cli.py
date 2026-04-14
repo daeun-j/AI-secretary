@@ -320,7 +320,7 @@ def config_update(ctx, project_name, yes):
     if project_name:
         project_names = [project_name]
     else:
-        project_names = [p for p in cfg.projects]
+        project_names = [p for p, pc in cfg.projects.items() if not pc.archived]
 
     if not project_names:
         console.print("[yellow]No projects in config.[/yellow]")
@@ -1044,6 +1044,8 @@ def profile_update(ctx, full):
     project_names = [n for n in reader.discover_projects() if n.lower() not in {"idea", "99. archive"}]
     project_keywords = {}
     for pname, pcfg in cfg.projects.items():
+        if pcfg.archived:
+            continue
         project_keywords[pname] = pcfg.main_keywords + pcfg.extra_keywords
 
     # Use Claude CLI backend

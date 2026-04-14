@@ -84,6 +84,7 @@ Namoo cron refresh. List current crons (CronList). Re-register all 7 scheduled t
 
 ```
 Namoo nightly wiki refresh.
+0. Call config_sync MCP tool first. If the result shows non-empty new_projects, newly_archived, or unarchived lists, include a one-line summary in the Discord notification at step 4 (e.g. "config: +1 new (GuidedHOI), +0 archived, +0 unarchived"). If all three are empty, do not mention it.
 1. Call wiki_refresh_candidates MCP tool with days=2. Parse the candidates list.
 2. If candidates is empty: done. Log "No fresh annotations; wiki up to date." to the daily raw log via log_interaction and exit.
 3. For each candidate (cap at 5 newest; skip the rest this pass):
