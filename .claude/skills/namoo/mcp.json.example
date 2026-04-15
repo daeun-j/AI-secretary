@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "namoo": {
+      "command": "python",
+      "args": ["-m", "ai_secretary.mcp_server"],
+      "env": {
+        "PYTHONPATH": "<project-root>/src"
+      }
+    }
+  }
+}

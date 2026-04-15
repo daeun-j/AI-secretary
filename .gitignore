@@ -1,0 +1,46 @@
+# Secrets and personal config
+.env/
+config/config.yaml
+config/interest_profile.md
+config/behavioral_profile.md
+config/research_status.md
+config/research_direction.md
+config/reading_tracker.json
+
+# Claude Code local settings
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+
+# Namoo daemon (machine-specific)
+.claude/skills/namoo/start.sh
+.claude/skills/namoo/mcp.json
+.claude/skills/namoo/behavioral_profile.md
+.claude/skills/namoo/interest_profile.md
+.claude/skills/namoo/research_status.md
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+._*
+Thumbs.db
+
+# OMC (oh-my-claudecode)
+.omc/
+
+# Logs
+*.log

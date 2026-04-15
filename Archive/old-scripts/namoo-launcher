@@ -1,0 +1,25 @@
+#!/bin/bash
+# Namoo — AI Secretary Coordinator
+# Launches Claude CLI with the coordinator system prompt.
+#
+# No conda activation here — it does not propagate to Claude CLI's
+# Bash tool. The coordinator prompt uses full binary paths instead.
+
+COORDINATOR="$HOME/.ai-secretary/coordinator.md"
+NAMOO_BIN="/home/yoo/anaconda3/envs/ai-secretary/bin/namoo-ai"
+
+if [ ! -f "$COORDINATOR" ]; then
+    echo "Error: Coordinator prompt not found at $COORDINATOR"
+    exit 1
+fi
+
+# Change to HOME to avoid loading project CLAUDE.md files.
+# The coordinator.md is the only prompt that should be active.
+cd "$HOME"
+
+# Pre-approve namoo-ai and read-only tools so the coordinator
+# can run commands without prompting for each one.
+exec claude \
+  --system-prompt "$(cat "$COORDINATOR")" \
+  --allowedTools "Bash($NAMOO_BIN:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(find:*),Bash(wc:*),Read,Glob,Grep,WebSearch,WebFetch" \
+  "$@"

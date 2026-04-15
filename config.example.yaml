@@ -1,0 +1,73 @@
+# ~/.ai-secretary/config.yaml
+vault_path: "/path/to/your/obsidian/vault"
+
+api_keys:
+  gemini: "your-key-here"    # or use GEMINI_API_KEY env var
+  openai: "your-key-here"    # or use OPENAI_API_KEY env var
+
+# Role-based LLM configuration
+# Each role can use any provider (gemini/openai) and model.
+# Personas are stored as markdown files in ~/.ai-secretary/personas/
+roles:
+  searcher:
+    provider: gemini
+    model: gemini-2.0-flash
+    persona: searcher.md
+    temperature: 0.1
+
+  summarizer:
+    provider: gemini
+    model: gemini-2.0-flash
+    persona: summarizer.md
+    temperature: 0.3
+
+  connector:
+    provider: openai
+    model: gpt-4o-mini
+    persona: connector.md
+    temperature: 0.4
+
+  thinker:
+    provider: openai
+    model: gpt-4o
+    persona: thinker.md
+    temperature: 0.5
+
+  evaluator:
+    provider: openai
+    model: gpt-4o-mini
+    persona: evaluator.md
+    temperature: 0.3
+
+  context_builder:
+    provider: gemini
+    model: gemini-2.0-flash
+    persona: context_builder.md
+    temperature: 0.3
+
+arxiv:
+  default_categories:
+    - cs.CV
+    - cs.AI
+    - cs.LG
+    - cs.SD
+    - cs.RO
+  search_window_days: 7
+  max_results_per_project: 20
+  relevance_threshold: 6
+
+projects:
+  "Editable Dance Motion Generation":
+    extra_keywords: ["dance generation", "music-driven motion", "diffusion editing"]
+    categories: [cs.CV, cs.AI, cs.SD]
+  "Violin":
+    extra_keywords: ["violin motion", "instrument performance", "music motion"]
+
+output:
+  arxiv_digest_folder: "ArXiv_Digest"
+  analysis_folder: "AI_Analysis"
+  context_file: "AI_Context.md"
+
+schedule:
+  papers_search: "monday 09:00"
+  idea_analysis: null
