@@ -643,3 +643,4 @@ python -m pytest tests/ -v
 | `Doc/mcp-tools.md` | All 18 MCP server tools with arguments |
 | `Doc/vault-structure.md` | Obsidian vault layout, frontmatter formats |
 | `Doc/namoo.md` | Namoo daemon: architecture, skill structure, Discord workflows, scheduling |
+# AI-secretary
